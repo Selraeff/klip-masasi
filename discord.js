@@ -1,0 +1,158 @@
+// Discord odalarına atılan klipleri toplar. Mesaj yazmaz, yalnızca okur.
+// kick.js gibi iki yerde kullanılır: Supabase'deki "discord" fonksiyonunda (supabase/discord.ts ile) ve bilgisayarda deneme modunda.
+import { Fail, addDays, dayOf, dayStart } from "./kick.js";
+
+const EPOCH = 1420070400000, DAY = 86400000;
+const TODAY_EVERY = 60000, PAST_EVERY = 12 * 3600000;
+const READ = 1024 + 65536; // odaları görme + mesaj geçmişini okuma
+const isId = (x) => /^\d{15,21}$/.test(String(x));
+
+// Mesaj kimlikleri zaman sıralı; bir ana karşılık gelen kimlik hesaplanabiliyor.
+export const idAt = (ms) => String(BigInt(Math.max(0, ms - EPOCH)) << 22n);
+export const timeOf = (id) => Number(BigInt(id) >> 22n) + EPOCH;
+
+const HOSTS = { "youtube.com": /^\/(watch|shorts|live|clip)/, "youtu.be": /^\/./, "twitch.tv": /\/(clip|videos)\//, "clips.twitch.tv": /^\/./, "streamable.com": /^\/./, "medal.tv": /clips/,
+  "tiktok.com": /^\/(@[^/]+\/video|t)\//, "vm.tiktok.com": /^\/./, "vt.tiktok.com": /^\/./, "x.com": /\/status\//, "twitter.com": /\/status\//, "instagram.com": /^\/([^/]+\/)?(reels?|p|tv)\//, "kick.com": /\/videos?\// };
+const VIDEO = /\.(mp4|webm|mov|m4v|mkv)$/i;
+const https = (u) => { try { const x = new URL(u); return x.protocol === "https:" ? x.href : null; } catch { return null; } };
+
+/** Bir mesajdaki videolar -> [{kind, clip | url | n, title, thumb}] */
+export function videosIn(m) {
+  const out = [], had = new Set(), parts = [m, ...(m.message_snapshots || []).map((s) => s.message).filter(Boolean)]; // iletilen mesajın içi de sayılır
+  const push = (key, x) => { if (!had.has(key)) { had.add(key); out.push(x); } };
+  for (const p of parts) {
+    const embeds = p.embeds || [];
+    for (const raw of [...(String(p.content || "").match(/https?:\/\/[^\s<>|"')\]]+/g) || []), ...embeds.map((e) => e.url).filter(Boolean)]) {
+      let u; try { u = new URL(raw); } catch { continue; }
+      const host = u.hostname.replace(/^(www|m)\./, ""), clip = host === "kick.com" && raw.match(/clip_[0-9A-Z]{26}/)?.[0], url = https(raw.replace(/^http:/, "https:"));
+      if (!url) continue;
+      if (clip) push(clip, { kind: "clip", clip, url });
+      else if (HOSTS[host]?.test(u.pathname) || (VIDEO.test(u.pathname) && !/(^|\.)discord(app)?\.(com|net)$/.test(host))) {
+        const e = embeds.find((x) => x.url === raw);
+        push(url, { kind: "link", url: url.slice(0, 500), title: String(e?.title || e?.description || u.hostname.replace(/^www\./, "") + u.pathname).slice(0, 200), thumb: https(e?.thumbnail?.proxy_url || e?.thumbnail?.url) });
+      }
+    }
+  }
+  (m.attachments || []).forEach((a, n) => { if (/^video\//.test(a.content_type || "") || VIDEO.test(a.filename || "")) push("f" + n, { kind: "file", n, title: String(a.title || a.filename || "Video").slice(0, 200) }); });
+  return out;
+}
+const blank = (m) => [0, 19].includes(m.type) && !m.content && !["attachments", "embeds", "sticker_items", "components", "message_snapshots"].some((k) => m[k]?.length) && !m.poll;
+
+// get(yol) -> {status, json}; clip(id) -> kayıtlı klip (yoksa Kick'ten alır);
+// db -> {rooms(), addRoom(row), dropRoom(id), days(ids), saveDay(row), posts(room, from, to), swapPosts(rows, dropIds)}
+export function makeDiscord(get, db, clip) {
+  async function ask(path, gone = "Bu Discord odası artık yok.") {
+    for (let tries = 0; ; tries++) {
+      let r;
+      try { r = await get(path); } catch { throw new Fail("Discord'a ulaşılamadı. Biraz sonra yeniden dene."); }
+      if (r.status === 200) return r.json;
+      const wait = (Number(r.json?.retry_after) || 1) * 1000;
+      if (r.status === 429 && tries < 4 && wait <= 6000) { await new Promise((ok) => setTimeout(ok, wait + 100)); continue; }
+      throw new Fail(r.status === 0 ? "Discord henüz bağlanmadı." : r.status === 401 ? "Discord bağlantısı kopmuş. Botun anahtarını yenilemek gerekiyor." : r.status === 403 ? "Botun bu odayı görme izni yok." : r.status === 404 ? gone
+        : r.status === 429 ? "Discord şu an çok meşgul. Biraz sonra yeniden dene." : `Discord yanıt vermedi (hata ${r.status}).`);
+    }
+  }
+
+  async function toPosts(room, msgs, old, now) {
+    const jobs = [], rows = [];
+    for (const m of msgs) for (const [n, v] of videosIn(m).entries()) jobs.push({ m, v, id: `${m.id}:${v.kind === "file" ? "f" + v.n : n}` });
+    const work = async () => {
+      for (let j; (j = jobs.shift());) {
+        const { m, v, id } = j, at = timeOf(m.id), before = old.get(id);
+        const row = { id, room_id: room, author: String(m.member?.nick || m.author?.global_name || m.author?.username || "Discord").slice(0, 80), at, kind: v.kind, clip_id: null, url: v.url || null, title: v.title || null, thumb: v.thumb || null };
+        if (v.kind === "clip") {
+          // Silinmiş klip bağlantı olarak kalır; yeni atılmışsa Kick'te hazır olana kadar yeniden denenir.
+          if (before?.kind === "link" && now - at > 3600000) Object.assign(row, { kind: "link", title: before.title });
+          else {
+            try { await clip(v.clip); row.clip_id = v.clip; row.url = null; }
+            catch (e) { if (!(e instanceof Fail) || !e.gone) throw e; Object.assign(row, { kind: "link", title: "Kick'ten silinmiş klip" }); }
+          }
+        }
+        rows.push(row);
+      }
+    };
+    await Promise.all([work(), work(), work()]);
+    return rows;
+  }
+
+  // Yeniden eskiye okur; biten her gün hemen kaydedilir, yarıda kalırsa oradan sürer.
+  async function syncRoom(room, first, last, deadline) {
+    const now = Date.now(); let day = last, held = [], before = idAt(dayStart(addDays(last, 1))), read = 0, empty = 0;
+    for (;;) {
+      if (Date.now() > deadline) return false;
+      const page = await ask(`/channels/${room}/messages?limit=100&before=${before}`);
+      held.push(...page); read += page.length; empty += page.filter(blank).length;
+      if (read && read === empty) throw new Fail("Bot mesajların içini okuyamıyor. Discord'da “Message Content Intent” ayarını aç.");
+      const end = page.length < 100, oldest = page.length ? timeOf(page.at(-1).id) : 0;
+      while (day >= first && (end || oldest < dayStart(day))) {
+        const lo = dayStart(day), hi = dayStart(addDays(day, 1)), old = new Map((await db.posts(room, lo, hi)).map((p) => [p.id, p]));
+        const rows = await toPosts(room, held.filter((m) => { const t = timeOf(m.id); return t >= lo && t < hi; }), old, now), keep = new Set(rows.map((r) => r.id));
+        await db.swapPosts(rows, [...old.keys()].filter((id) => !keep.has(id)));
+        await db.saveDay({ id: `${room}:${day}`, room_id: room, at: now });
+        held = held.filter((m) => timeOf(m.id) < lo); day = addDays(day, -1);
+        if (Date.now() > deadline && day >= first) return false;
+      }
+      if (end || day < first) return true;
+      before = page.at(-1).id;
+    }
+  }
+
+  const invite = (id) => `https://discord.com/oauth2/authorize?client_id=${id}&scope=bot&permissions=${READ}`;
+  return {
+    /** Seçilebilecek odalar */
+    async rooms() {
+      let me;
+      try { me = await ask("/users/@me"); } catch (e) { if (e.message === "Discord henüz bağlanmadı.") return { on: false, servers: [] }; throw e; }
+      const servers = [];
+      for (const g of (await ask("/users/@me/guilds")).slice(0, 15)) {
+        const all = await ask(`/guilds/${g.id}/channels`), top = new Map(all.filter((c) => c.type === 4).map((c) => [c.id, c]));
+        servers.push({ id: g.id, name: g.name, rooms: all.filter((c) => c.type === 0 || c.type === 5).map((c) => ({ id: c.id, name: c.name, group: top.get(c.parent_id)?.name || "", at: [top.get(c.parent_id)?.position ?? -1, c.position] }))
+          .sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1]).map(({ at: _, ...c }) => c) });
+      }
+      return { on: true, bot: me.username, invite: invite(me.id), servers };
+    },
+    async choose({ id, on }) {
+      if (!isId(id)) throw new Fail("Oda anlaşılamadı.");
+      if (!on) return db.dropRoom(String(id));
+      const c = await ask(`/channels/${id}`);
+      if (c.type !== 0 && c.type !== 5) throw new Fail("Yalnızca yazı odaları seçilebilir.");
+      await ask(`/channels/${id}/messages?limit=1`); // bot okuyamıyorsa seçerken söylensin
+      await db.addRoom({ id: c.id, guild_id: c.guild_id, guild: (await ask(`/guilds/${c.guild_id}`)).name, name: c.name, added: Date.now() });
+    },
+    async sync({ first, last }) {
+      const today = dayOf(Date.now());
+      if (![first, last].every((d) => /^\d{4}-\d\d-\d\d$/.test(d))) throw new Fail("Tarih anlaşılamadı.");
+      if (last > today) last = today;
+      if (first > last) return { more: false, errors: {} };
+      if ((dayStart(last) - dayStart(first)) / DAY > 62) throw new Fail("En çok iki aylık aralık seçebilirsin.");
+      const rooms = await db.rooms(), got = new Map((await db.days(rooms.map((r) => r.id))).map((r) => [r.id, r.at])), jobs = [], now = Date.now();
+      for (const { id } of rooms) {
+        let run = null;
+        for (let d = first; ; d = addDays(d, 1)) {
+          const stale = d <= last && now - (got.get(`${id}:${d}`) || 0) > (d === today ? TODAY_EVERY : PAST_EVERY);
+          if (stale) run = run ? [run[0], d] : [d, d];
+          else if (run) { jobs.push([id, ...run]); run = null; }
+          if (d > last) break;
+        }
+      }
+      const deadline = now + 40000, errors = {}; let more = false;
+      const worker = async () => {
+        for (let j; (j = jobs.shift());) {
+          if (Date.now() > deadline) { more = true; return; }
+          try { if (!(await syncRoom(...j, deadline))) more = true; }
+          catch (e) { errors[j[0]] = e instanceof Fail ? e.message : "Discord klipleri alınamadı."; if (!(e instanceof Fail)) console.error(e); }
+        }
+      };
+      await Promise.all([worker(), worker()]);
+      return { more, errors };
+    },
+    /** Discord'a yüklenen videonun güncel adresi (Discord adresleri bir günde eskitiyor) */
+    async file({ room, id }) {
+      const [msg, n] = String(id || "").split(":f");
+      if (!isId(msg) || !isId(room) || !/^\d$/.test(n || "") || !(await db.rooms()).some((r) => r.id === String(room))) throw new Fail("Video anlaşılamadı.");
+      const a = (await ask(`/channels/${room}/messages/${msg}`, "Bu mesaj Discord'dan silinmiş.")).attachments?.[+n];
+      if (!https(a?.url)) throw new Fail("Bu video Discord'dan silinmiş.");
+      return { url: a.url, name: a.filename, size: a.size, type: a.content_type || "video/mp4" };
+    },
+  };
+}

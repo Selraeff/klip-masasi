@@ -11,6 +11,7 @@ const PAST_EVERY = 12 * 3600000;
 const MARGIN = 15 * 60000; // klip kimliğindeki saat ile oluşturma saati birkaç dakika oynayabiliyor
 
 export class Fail extends Error {}
+const gone = (m) => Object.assign(new Fail(m), { gone: true }); // aranan şey Kick'te yok
 
 export const dayStart = (d) => Date.parse(d + "T00:00:00Z") - TR;
 export const dayOf = (ms) => new Date(ms + TR).toISOString().slice(0, 10);
@@ -49,7 +50,7 @@ export function makeKick(get, db) {
   async function ask(url) {
     let r;
     try { r = await get(url); } catch { throw new Fail("Kick'e ulaşılamadı. Biraz sonra yeniden dene."); }
-    if (r.status === 404) throw new Fail("Kick'te böyle bir kanal veya klip bulunamadı.");
+    if (r.status === 404) throw gone("Kick'te böyle bir kanal veya klip bulunamadı.");
     if (r.status === 403 || r.status === 429) throw new Fail("Kick şu an isteği geri çevirdi. Birkaç dakika sonra yeniden dene.");
     if (r.status !== 200 || !r.json) throw new Fail(`Kick yanıt vermedi (hata ${r.status}).`);
     return r.json;
@@ -91,7 +92,7 @@ export function makeKick(get, db) {
       if (!id) throw new Fail("Bu bir Kick klip bağlantısına benzemiyor.");
       const { data } = await ask("https://web.kick.com/api/v1/clips/" + id);
       const x = data?.clip || data;
-      if (!mediaOk(x?.playback_url)) throw new Fail("Bu klibin videosuna ulaşılamıyor.");
+      if (!mediaOk(x?.playback_url)) throw gone("Bu klibin videosuna ulaşılamıyor.");
       await db.saveStreamer({ id: x.channel.id, slug: x.channel.slug, name: x.channel.username, avatar: x.channel.profile_picture || null, active: false, added: Date.now() });
       const row = toRow(x);
       await db.saveClips([row]);

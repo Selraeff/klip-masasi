@@ -79,7 +79,7 @@ async function video(file, info, onProgress) {
     s?.close();
     const w = await track.getDisplayWidth(), h = await track.getDisplayHeight(), most = dur <= 180 ? 6e6 : dur <= 600 ? 4e6 : 2.5e6, k = Math.min(1, (most > 3.5e6 ? 1080 : 720) / Math.min(w, h));
     // Küçük ya da zaten sıkışık video gereksiz yere büyümesin.
-    const rate = Math.min(most, Math.max(5e5, 6e6 * ((w * h * k * k) / (1920 * 1080)) ** 0.75), Math.max(5e5, ((file.size * 8) / dur) * 2)), size = ((rate + 128000) * dur) / 8;
+    const rate = Math.round(Math.min(most, Math.max(5e5, 6e6 * ((w * h * k * k) / (1920 * 1080)) ** 0.75), Math.max(5e5, ((file.size * 8) / dur) * 2))), size = ((rate + 128000) * dur) / 8;
     const redo = (await track.getCodec()) !== "avc" || file.size > Math.max(46e6, size * 1.3) || Math.min(w, h) > 1080 || (await track.hasHighDynamicRange());
     const even = (x) => Math.round((x * k) / 2) * 2;
     if (!(await M.canEncodeAudio("aac"))) (await import("@mediabunny/aac-encoder")).registerAacEncoder();

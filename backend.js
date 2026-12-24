@@ -1,9 +1,10 @@
 // Veri katmanı. Uygulamanın geri kalanı Supabase mi yerel mi olduğunu bilmez.
 import { makeKick } from "./kick.js";
+import { makeDiscord } from "./discord.js";
 
 const config = (await import("./config.js")).default;
 export const isLocal = config.mode === "yerel";
-export const TABLES = ["people", "settings", "streamers", "roles", "lists", "favs", "projects", "items", "activity", "videos", "renders"];
+export const TABLES = ["people", "settings", "streamers", "roles", "lists", "favs", "projects", "items", "activity", "videos", "renders", "rooms"];
 
 export const backend = isLocal ? await localBackend() : await supabaseBackend();
 
@@ -26,6 +27,12 @@ async function localBackend() {
     fetches: (sids, a, b) => db("fetches", "list", { where: [["streamer_id", "in", sids], ["day", "gte", a], ["day", "lte", b]] }),
     saveClips: (rows) => db("clips", "upsert", { rows }), saveFetches: (rows) => db("fetches", "upsert", { rows }), saveStreamer: (row) => db("streamers", "ignore", { rows: [row] }),
   });
+  const discord = makeDiscord((path) => post("discord", { path }), {
+    rooms: () => db("rooms", "list"), addRoom: (row) => db("rooms", "upsert", { rows: [row] }), dropRoom: (id) => db("rooms", "delete", { id }),
+    days: (ids) => db("room_days", "list", { where: [["room_id", "in", ids]] }), saveDay: (row) => db("room_days", "upsert", { rows: [row] }),
+    posts: (room, a, b) => db("posts", "list", { where: [["room_id", "eq", room], ["at", "gte", a], ["at", "lt", b]] }),
+    swapPosts: async (rows, drop) => { if (rows.length) await db("posts", "upsert", { rows }); for (const id of drop) await db("posts", "delete", { id }); },
+  }, async (id) => { if (!(await db("clips", "list", { where: [["id", "eq", id]] })).length) await kick.clip({ url: id }); });
   return {
     session: () => post("rpc", { name: "me" }),
     register: (name, pass) => enter("register", { name, pass }), // deneme modunda onay beklenmez
@@ -40,6 +47,7 @@ async function localBackend() {
     update: (t, id, patch) => db(t, "update", { id, patch }),
     remove: (t, id) => db(t, "delete", { id }),
     kick: (action, args) => kick[action](args),
+    discord: (action, args = {}) => discord[action](args),
     async live(onChange, onReset, presence) {
       onPresence = presence;
       let v = 0, bad = false;
@@ -108,6 +116,7 @@ async function supabaseBackend() {
     async update(t, id, patch) { ok(await sb.from(t).update(patch).eq("id", id)); },
     async remove(t, id) { ok(await sb.from(t).delete().eq("id", id)); },
     kick: (action, args) => call("kick", action, args, "Klip sunucusuna ulaşılamadı."),
+    discord: (action, args) => call("discord", action, args, "Discord bağlantısına ulaşılamadı."),
     async live(onChange, onReset, onPresence) {
       let first = true;
       await sb.realtime.setAuth();
