@@ -162,5 +162,5 @@ input[type=range].vol { width: 100%; height: 46px; accent-color: var(--main); }
 .hops{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}.hops .chip{justify-content:center;padding:0 6px}
 .who { color: inherit; text-decoration: none; } .who .ring > b { color: #fff; font: 600 30px "Baloo 2", sans-serif; }
 .favday { margin: 10px 0 12px; } .favday b { font-size: clamp(28px, 8vw, 42px); } .favday .title { min-height: 54px; }
-.who .ring.dc { background: #5865f2; color: #fff; } #rooms:not(:empty) { margin-top: 12px; }
+.who .ring.dc { background: #5865f2; color: #fff; }
 .thumb.plain { background: var(--soft); display: grid; place-items: center; color: var(--main); } .thumb.plain .i { width: 34px; height: 34px; }

@@ -112,6 +112,8 @@ export const meP = () => S.people.get(S.me);
 export const isOn = (pid) => pid in S.presence;
 export const streamer = (c) => S.streamers.get(c?.streamer_id);
 export const isMedia = (c) => !!c?.kind && c.kind !== "kick"; // kullanıcının kendi videosu veya görseli
+// Discord oda adlarının başındaki ve sonundaki süsler: "💬genel-sohbet" -> "genel-sohbet"
+export const roomLabel = (n) => String(n || "").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "") || String(n || "oda");
 export const streamerName = (c) => (isMedia(c) ? `${c.kind === "image" ? "Görsel" : "Video"}, ${S.people.get(c.added_by)?.name || c.creator || "ekip"}` : streamer(c)?.name || "Yayıncı");
 export const activeStreamers = () => vals("streamers").filter((s) => s.active).sort((a, b) => a.name.localeCompare(b.name, "tr"));
 export const liveFav = (f) => !f.expires || f.expires > Date.now();

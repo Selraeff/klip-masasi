@@ -30,6 +30,7 @@ async function localBackend() {
   const discord = makeDiscord((path) => post("discord", { path }), {
     conf: async () => (await db("discord_auth", "list"))[0], saveConf: async (patch) => db("discord_auth", "upsert", { rows: [{ token: null, guild_id: null, ...(await db("discord_auth", "list"))[0], ...patch, id: "1" }] }),
     rooms: () => db("rooms", "list"), addRoom: (row) => db("rooms", "upsert", { rows: [row] }), dropRoom: (id) => db("rooms", "delete", { id }),
+    mark: async (ids, source) => { const rows = (await db("clips", "list", { where: [["id", "in", ids]] })).filter((c) => !c.source).map((c) => ({ ...c, source })); if (rows.length) await db("clips", "upsert", { rows }); },
     days: (ids) => db("room_days", "list", { where: [["room_id", "in", ids]] }), saveDay: (row) => db("room_days", "upsert", { rows: [row] }),
     posts: (room, a, b) => db("posts", "list", { where: [["room_id", "eq", room], ["at", "gte", a], ["at", "lt", b]] }),
     swapPosts: async (rows, drop) => { if (rows.length) await db("posts", "upsert", { rows }); for (const id of drop) await db("posts", "delete", { id }); },

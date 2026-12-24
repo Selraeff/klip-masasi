@@ -1,7 +1,7 @@
 // Proje düzenleyici: sıralama, kısaltma/uzatma, klibe özel ses, önizleme, video hazırlama ve YouTube.
 import { confirmSheet, part } from "./app.js";
 import { SECS, TEMPLATES, cardOf, drawCard, fontReady, hueOf, logo } from "./cards.js";
-import { S, add, addClips, del, delProject, isMedia, needClips, newProject, note, patch, projectItems, render, setTarget, span, streamerName, total, vals } from "./state.js";
+import { S, add, addClips, del, delProject, isMedia, needClips, newProject, note, patch, projectItems, render, roomLabel, setTarget, span, streamerName, total, vals } from "./state.js";
 import { backend } from "./backend.js";
 import { auth, fileUrl, keep, sweep } from "./drive.js";
 import { addMedia, asPlaylist, openMedia } from "./media.js";
@@ -65,7 +65,7 @@ function draw(id) {
 
 function row(i, k, n) {
   const c = clipOf(i), open = i.id === E.sel, cut = c && c.kind !== "image" && (i.start_s > 0.05 || i.end_s < c.duration - 0.05);
-  return `<div class="item ${open ? "sel" : ""}" data-item="${i.id}" style="--c:${hue(c)}"><div class="line"><span class="grip" aria-hidden="true">${icon("grip")}</span><button class="open" data-a="select" data-id="${i.id}" aria-expanded="${open}"><span class="pic"><img src="${esc(c?.thumb)}" alt="" loading="lazy"><span>${k + 1}</span></span><span style="min-width:0"><b class="cut" style="display:block">${esc(c?.title || "Klip yükleniyor")}</b><span class="small dim cut num" style="display:block">${esc(streamerName(c))} · ${time(span(i))}${cut ? " kısaltıldı" : ""}${i.volume !== 1 ? ` · ses %${Math.round(i.volume * 100)}` : ""}</span>${i.note ? `<span class="small cut" style="display:block">${esc(i.note)}</span>` : ""}</span></button></div>${open && c ? panel(i, c, k, n) : ""}</div>`;
+  return `<div class="item ${open ? "sel" : ""}" data-item="${i.id}" style="--c:${hue(c)}"><div class="line"><span class="grip" aria-hidden="true">${icon("grip")}</span><button class="open" data-a="select" data-id="${i.id}" aria-expanded="${open}"><span class="pic"><img src="${esc(c?.thumb)}" alt="" loading="lazy"><span>${k + 1}</span></span><span style="min-width:0"><b class="cut" style="display:block">${esc(c?.title || "Klip yükleniyor")}</b><span class="small dim cut num" style="display:block">${esc(streamerName(c))}${c?.source ? " · #" + esc(roomLabel(c.source)) : ""} · ${time(span(i))}${cut ? " kısaltıldı" : ""}${i.volume !== 1 ? ` · ses %${Math.round(i.volume * 100)}` : ""}</span>${i.note ? `<span class="small cut" style="display:block">${esc(i.note)}</span>` : ""}</span></button></div>${open && c ? panel(i, c, k, n) : ""}</div>`;
 }
 const secs = (v) => String(Math.round(v * 10) / 10).replace(".", ",") + " sn";
 const pct = (v, c) => ((v / c.duration) * 100).toFixed(2);

@@ -39,7 +39,7 @@ export function videosIn(m) {
 const blank = (m) => [0, 19].includes(m.type) && !m.content && !["attachments", "embeds", "sticker_items", "components", "message_snapshots"].some((k) => m[k]?.length) && !m.poll;
 
 // get(yol, anahtar) -> {status, json}; clip(id) -> kayıtlı klip (yoksa Kick'ten alır);
-// db -> {conf(), saveConf(patch), rooms(), addRoom(row), dropRoom(id), days(ids), saveDay(row), posts(room, from, to), swapPosts(rows, dropIds)}
+// db -> {conf(), saveConf(patch), rooms(), addRoom(row), dropRoom(id), mark(klipler, oda), days(ids), saveDay(row), posts(room, from, to), swapPosts(rows, dropIds)}
 export function makeDiscord(get, db, clip) {
   let conf = {};
   const load = async () => (conf = (await db.conf()) || {});
@@ -79,7 +79,7 @@ export function makeDiscord(get, db, clip) {
   }
 
   // Yeniden eskiye okur; biten her gün hemen kaydedilir, yarıda kalırsa oradan sürer.
-  async function syncRoom(room, first, last, deadline) {
+  async function syncRoom(room, name, first, last, deadline) {
     const now = Date.now(); let day = last, held = [], before = idAt(dayStart(addDays(last, 1))), read = 0, empty = 0;
     for (;;) {
       if (Date.now() > deadline) return false;
@@ -90,6 +90,8 @@ export function makeDiscord(get, db, clip) {
       while (day >= first && (end || oldest < dayStart(day))) {
         const lo = dayStart(day), hi = dayStart(addDays(day, 1)), old = new Map((await db.posts(room, lo, hi)).map((p) => [p.id, p]));
         const rows = await toPosts(room, held.filter((m) => { const t = timeOf(m.id); return t >= lo && t < hi; }), old, now), keep = new Set(rows.map((r) => r.id));
+        const fresh = rows.filter((r) => r.clip_id && !old.has(r.id)).map((r) => r.clip_id);
+        if (fresh.length) await db.mark(fresh, "#" + name); // klip hangi odadan geldiğini hep hatırlasın
         await db.swapPosts(rows, [...old.keys()].filter((id) => !keep.has(id)));
         await db.saveDay({ id: `${room}:${day}`, room_id: room, at: now });
         held = held.filter((m) => timeOf(m.id) < lo); day = addDays(day, -1);
@@ -134,14 +136,16 @@ export function makeDiscord(get, db, clip) {
       const c = await ask(`/channels/${id}`);
       if (c.guild_id !== conf.guild_id || (c.type !== 0 && c.type !== 5)) throw new Fail("Bu oda seçilemez.");
       await ask(`/channels/${id}/messages?limit=1`); // bot okuyamıyorsa seçerken söylensin
-      await db.addRoom({ id: c.id, guild_id: c.guild_id, guild: (await ask(`/guilds/${c.guild_id}`)).name, name: c.name, added: Date.now() });
+      await db.addRoom({ id: c.id, guild_id: c.guild_id, guild: c.guild_id, name: c.name, added: Date.now() });
     },
   };
   return {
     /** Yalnızca yönetim paneli: do = status | connect | guild | room */
     async panel({ do: what = "status", ...a }) {
       if (!Object.hasOwn(steps, what)) throw new Fail("Bilinmeyen istek.");
-      await load(); await steps[what](a); await load();
+      await load(); await steps[what](a);
+      if (what === "room") return null; // Discord'u yormamak için liste yeniden istenmez; panel işareti kendisi günceller
+      await load();
       return status();
     },
     async sync({ first, last }) {
@@ -152,12 +156,12 @@ export function makeDiscord(get, db, clip) {
       if (first > last) return { more: false, errors: {} };
       if ((dayStart(last) - dayStart(first)) / DAY > 62) throw new Fail("En çok iki aylık aralık seçebilirsin.");
       const rooms = await db.rooms(), got = new Map((await db.days(rooms.map((r) => r.id))).map((r) => [r.id, r.at])), jobs = [], now = Date.now();
-      for (const { id } of rooms) {
+      for (const { id, name } of rooms) {
         let run = null;
         for (let d = first; ; d = addDays(d, 1)) {
           const stale = d <= last && now - (got.get(`${id}:${d}`) || 0) > (d === today ? TODAY_EVERY : PAST_EVERY);
           if (stale) run = run ? [run[0], d] : [d, d];
-          else if (run) { jobs.push([id, ...run]); run = null; }
+          else if (run) { jobs.push([id, name, ...run]); run = null; }
           if (d > last) break;
         }
       }
@@ -171,6 +175,13 @@ export function makeDiscord(get, db, clip) {
       };
       await Promise.all([worker(), worker()]);
       return { more, errors };
+    },
+    /** Discord'dan projeye alınan videoya odasını yazar */
+    async tag({ clip: id, room }) {
+      const r = (await db.rooms()).find((x) => x.id === String(room));
+      if (!r || !/^m-[0-9a-f-]{36}$/.test(id)) throw new Fail("Video anlaşılamadı.");
+      await db.mark([id], "#" + r.name);
+      return "#" + r.name;
     },
     /** Discord'a yüklenen videonun güncel adresi (Discord adresleri bir günde eskitiyor) */
     async file({ room, id }) {
