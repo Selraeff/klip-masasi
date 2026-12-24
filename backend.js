@@ -32,8 +32,8 @@ async function localBackend() {
     login: (name, pass) => enter("login", { name, pass }),
     signOut: async () => localStorage.removeItem(slot),
     async putMedia(path, blob) { const r = await fetch("/yerel/medya/" + path, { method: "PUT", headers: { "X-Token": token }, body: blob }); if (!r.ok) throw new Error("Dosya yüklenemedi."); },
-    mediaUrl: async (path) => location.origin + "/yerel/medya/" + path,
-    dropMedia: (path) => post("rpc", { name: "drop_media", args: { path } }),
+    mediaUrls: async (paths) => paths.map((p) => location.origin + "/yerel/medya/" + p),
+    dropMedia: (paths) => post("rpc", { name: "drop_media", args: { paths } }),
     list: (t, where = []) => db(t, "list", { where }),
     insert: (t, rows) => db(t, "insert", { rows: [rows].flat() }),
     upsert: (t, rows) => db(t, "upsert", { rows: [rows].flat() }),
@@ -86,17 +86,26 @@ async function supabaseBackend() {
     },
     async signOut() { await sb.rpc("leave"); await sb.auth.signOut(); },
     async putMedia(path, blob) {
-      const { error } = await sb.storage.from("medya").upload(path, blob, { contentType: blob.type, cacheControl: "31536000" });
-      if (error) throw new Error(/exceed|quota|size/i.test(error.message) ? "Ortak alan dolu ya da dosya çok büyük. Eski medyalardan sil." : "Dosya yüklenemedi. İnternetini kontrol edip yeniden dene.");
+      for (let n = 0; ; n++) { // uzun yüklemede kısa kopmalar bütün işi bozmasın
+        const { error } = await sb.storage.from("medya").upload(path, blob, { contentType: blob.type, cacheControl: "31536000", upsert: false });
+        if (!error || (n && /exists|duplicate/i.test(error.message))) return;
+        if (/exceed|quota|size/i.test(error.message)) throw new Error("Ortak alan dolu. Eski medyalardan silip yeniden dene.");
+        if (n >= 4 || /security|unauthorized|jwt/i.test(error.message)) throw new Error("Dosya yüklenemedi. İnternetini kontrol edip yeniden dene.");
+        await new Promise((r) => setTimeout(r, 1000 * 2 ** n));
+      }
     },
-    async mediaUrl(path) { // özel adres 1 saat geçerli; süresi dolmadan yenilenir
-      const old = urls.get(path); if (old && old.until > Date.now()) return old.url;
-      const { data, error } = await sb.storage.from("medya").createSignedUrl(path, 3600);
-      if (error) throw new Error("Bu medya artık yok.");
-      urls.set(path, { url: data.signedUrl, until: Date.now() + 3000000 });
-      return data.signedUrl;
+    async mediaUrls(paths) { // özel adresler 1 saat geçerli; süresi dolmadan yenilenir
+      const old = urls.get(paths[0]); if (old && old.until > Date.now()) return old.list;
+      const list = [];
+      for (let k = 0; k < paths.length; k += 500) {
+        const { data, error } = await sb.storage.from("medya").createSignedUrls(paths.slice(k, k + 500), 3600);
+        if (error || data.some((d) => !d.signedUrl)) throw new Error("Bu medya artık yok.");
+        list.push(...data.map((d) => d.signedUrl));
+      }
+      urls.set(paths[0], { list, until: Date.now() + 3000000 });
+      return list;
     },
-    async dropMedia(path) { const { error } = await sb.storage.from("medya").remove([path]); if (error) throw new Error("Dosya silinemedi."); },
+    async dropMedia(paths) { for (let k = 0; k < paths.length; k += 500) { const { error } = await sb.storage.from("medya").remove(paths.slice(k, k + 500)); if (error) throw new Error("Dosya silinemedi."); } },
     async list(t, where = []) {
       const all = [];
       for (let at = 0; ; at += 1000) { // Supabase tek seferde en çok 1000 satır verir

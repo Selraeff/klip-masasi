@@ -64,6 +64,11 @@ async function playlist(url, short, signal) {
 
 // Yalnızca kesilen aralığa denk gelen parçaları indirir (telefon kotasını korur).
 async function download(clip, start, end, short, signal) {
+  if (clip.parts) { // kendi uzun videon: başlık + yalnızca gereken parçalar; zaman damgaları videonun başına göredir
+    const blobs = [await (await grab(clip.init, { signal })).blob()];
+    for (const p of clip.parts) if (p.at + p.dur > start - 0.1 && p.at < end + 0.1) blobs.push(await (await grab(p.url, { signal })).blob());
+    return { blob: new Blob(blobs), base: 0 };
+  }
   if (clip.url) { // kendi medyan: dosyanın tamamı
     const blob = await (await grab(clip.url, { signal })).blob();
     return clip.kind === "image" ? { picture: await createImageBitmap(blob) } : { blob, at: 0 };
@@ -167,7 +172,7 @@ export async function makeVideo({ name, items, format, fade, level, quality, onP
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       onProgress({ part: done / total, step: `${i + 1}/${items.length} klip` });
-      const { blob, at, picture } = await next;
+      const { blob, at, picture, base: zero } = await next;
       next = load(items[i + 1]); // sıradakini şimdiden indir
       stop();
       const count = Math.max(1, Math.round((it.end_s - it.start_s) * fps)), sound = Math.round((count / fps) * RATE);
@@ -208,7 +213,7 @@ export async function makeVideo({ name, items, format, fade, level, quality, onP
         try {
           const track = await input.getPrimaryVideoTrack();
           if (!track) throw new Error(`“${it.clip.title}” klibinde görüntü yok.`);
-          const base = (await input.getFirstTimestamp()) - at; // klibin 0. saniyesinin akıştaki yeri
+          const base = zero ?? (await input.getFirstTimestamp()) - at; // klibin 0. saniyesinin akıştaki yeri
           await audio.add(await clipAudio(M, input, base, it, sound, { fade, level }));
           const times = function* () { for (let q = 0; q < count; q++) yield base + it.start_s + (q + 0.5) / fps; };
           for await (const s of new M.VideoSampleSink(track).samplesAtTimestamps(times())) {
