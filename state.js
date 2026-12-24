@@ -150,12 +150,32 @@ export async function addClips(pid, ids) {
 }
 
 export const KEEPS = [["1 gün", 86400000], ["1 hafta", 7 * 86400000], ["1 ay", 30 * 86400000], ["Sınırsız", 0]];
+// Her Discord odasının tek bir ortak listesi olur. Kimliği odanın adından hesaplanır; iki kişi aynı anda açsa da aynı listedir.
+const ROOM = "d15c0de0-";
+export const isRoomList = (id) => String(id).startsWith(ROOM);
+export function roomListId(name) {
+  const part = (seed) => { let h = 2166136261 ^ seed; for (const x of new TextEncoder().encode(name)) h = Math.imul(h ^ x, 16777619); h = Math.imul(h ^ (h >>> 15), 2246822507); return ((h ^ (h >>> 13)) >>> 0).toString(16).padStart(8, "0"); };
+  const h = part(1) + part(2) + part(3);
+  return `${ROOM}${h.slice(0, 4)}-4${h.slice(4, 7)}-8${h.slice(7, 10)}-${h.slice(10, 22)}`;
+}
+export const roomEmoji = (n) => String(n || "").match(/^\p{Extended_Pictographic}\uFE0F?/u)?.[0];
+/** Odanın listesine ekler; liste yoksa ilk favoriyle açılır. */
+export async function addRoomFav(name, clipId, keep) {
+  const id = roomListId(name);
+  if (!S.lists.has(id)) {
+    const row = { id, name: roomLabel(name).slice(0, 60), emoji: roomEmoji(name) || "💬", owner: S.me, shared: true, streamer_id: null, created: Date.now() };
+    try { await backend.ignore("lists", row); } catch (e) { oops(e); return null; }
+    if (!S.lists.has(id)) S.lists.set(id, row);
+    refetch("lists", id); // başkası önce açtıysa onun açtığı görünsün
+  }
+  return (await addFav(id, clipId, keep)) ? S.lists.get(id) : null;
+}
 export const favChoice = () => {
-  const c = store.get("fav", {}), mine = vals("lists").filter((l) => l.owner === S.me).sort((a, b) => a.created - b.created)[0];
-  return { list: S.lists.get(c.list) || mine || vals("lists")[0], keep: c.keep ?? 0 };
+  const c = store.get("fav", {}), own = vals("lists").filter((l) => !isRoomList(l.id)), mine = own.filter((l) => l.owner === S.me).sort((a, b) => a.created - b.created)[0];
+  return { list: S.lists.get(c.list) || mine || own[0], keep: c.keep ?? 0 };
 };
 export function addFav(listId, clipId, keep) {
-  store.set("fav", { list: listId, keep });
+  store.set("fav", { list: isRoomList(listId) ? store.get("fav", {}).list : listId, keep });
   const now = Date.now();
   return add("favs", { id: `${listId}:${clipId}`, list_id: listId, clip_id: clipId, added_by: S.me, at: now, expires: keep ? now + keep : null });
 }

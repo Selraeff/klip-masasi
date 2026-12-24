@@ -30,7 +30,7 @@ async function localBackend() {
   const discord = makeDiscord((path) => post("discord", { path }), {
     conf: async () => (await db("discord_auth", "list"))[0], saveConf: async (patch) => db("discord_auth", "upsert", { rows: [{ token: null, guild_id: null, ...(await db("discord_auth", "list"))[0], ...patch, id: "1" }] }),
     rooms: () => db("rooms", "list"), addRoom: (row) => db("rooms", "upsert", { rows: [row] }), dropRoom: (id) => db("rooms", "delete", { id }),
-    mark: async (ids, source) => { const rows = (await db("clips", "list", { where: [["id", "in", ids]] })).filter((c) => !c.source).map((c) => ({ ...c, source })); if (rows.length) await db("clips", "upsert", { rows }); },
+    mark: async (list, source) => { const at = new Map([...list].reverse().map((x) => [x.id, x.at])), rows = (await db("clips", "list", { where: [["id", "in", [...at.keys()]]] })).filter((c) => !c.source).map((c) => ({ ...c, source, posted: at.get(c.id) })); if (rows.length) await db("clips", "upsert", { rows }); },
     days: (ids) => db("room_days", "list", { where: [["room_id", "in", ids]] }), saveDay: (row) => db("room_days", "upsert", { rows: [row] }),
     posts: (room, a, b) => db("posts", "list", { where: [["room_id", "eq", room], ["at", "gte", a], ["at", "lt", b]] }),
     swapPosts: async (rows, drop) => { if (rows.length) await db("posts", "upsert", { rows }); for (const id of drop) await db("posts", "delete", { id }); },
@@ -46,6 +46,7 @@ async function localBackend() {
     list: (t, where = []) => db(t, "list", { where }),
     insert: (t, rows) => db(t, "insert", { rows: [rows].flat() }),
     upsert: (t, rows) => db(t, "upsert", { rows: [rows].flat() }),
+    ignore: (t, rows) => db(t, "ignore", { rows: [rows].flat() }),
     update: (t, id, patch) => db(t, "update", { id, patch }),
     remove: (t, id) => db(t, "delete", { id }),
     kick: (action, args) => kick[action](args),
@@ -115,6 +116,7 @@ async function supabaseBackend() {
     },
     async insert(t, rows) { ok(await sb.from(t).insert(rows)); },
     async upsert(t, rows) { ok(await sb.from(t).upsert(rows)); },
+    async ignore(t, rows) { ok(await sb.from(t).upsert(rows, { ignoreDuplicates: true })); }, // varsa olduğu gibi kalır
     async update(t, id, patch) { ok(await sb.from(t).update(patch).eq("id", id)); },
     async remove(t, id) { ok(await sb.from(t).delete().eq("id", id)); },
     kick: (action, args) => call("kick", action, args, "Klip sunucusuna ulaşılamadı."),

@@ -39,7 +39,7 @@ export function videosIn(m) {
 const blank = (m) => [0, 19].includes(m.type) && !m.content && !["attachments", "embeds", "sticker_items", "components", "message_snapshots"].some((k) => m[k]?.length) && !m.poll;
 
 // get(yol, anahtar) -> {status, json}; clip(id) -> kayıtlı klip (yoksa Kick'ten alır);
-// db -> {conf(), saveConf(patch), rooms(), addRoom(row), dropRoom(id), mark(klipler, oda), days(ids), saveDay(row), posts(room, from, to), swapPosts(rows, dropIds)}
+// db -> {conf(), saveConf(patch), rooms(), addRoom(row), dropRoom(id), mark([{id, at}], oda), days(ids), saveDay(row), posts(room, from, to), swapPosts(rows, dropIds)}
 export function makeDiscord(get, db, clip) {
   let conf = {};
   const load = async () => (conf = (await db.conf()) || {});
@@ -90,8 +90,8 @@ export function makeDiscord(get, db, clip) {
       while (day >= first && (end || oldest < dayStart(day))) {
         const lo = dayStart(day), hi = dayStart(addDays(day, 1)), old = new Map((await db.posts(room, lo, hi)).map((p) => [p.id, p]));
         const rows = await toPosts(room, held.filter((m) => { const t = timeOf(m.id); return t >= lo && t < hi; }), old, now), keep = new Set(rows.map((r) => r.id));
-        const fresh = rows.filter((r) => r.clip_id && !old.has(r.id)).map((r) => r.clip_id);
-        if (fresh.length) await db.mark(fresh, "#" + name); // klip hangi odadan geldiğini hep hatırlasın
+        const fresh = rows.filter((r) => r.clip_id && !old.has(r.id)).sort((a, b) => a.at - b.at).map((r) => ({ id: r.clip_id, at: r.at }));
+        if (fresh.length) await db.mark(fresh, "#" + name); // klip hangi odaya, ne zaman atıldığını hep hatırlasın
         await db.swapPosts(rows, [...old.keys()].filter((id) => !keep.has(id)));
         await db.saveDay({ id: `${room}:${day}`, room_id: room, at: now });
         held = held.filter((m) => timeOf(m.id) < lo); day = addDays(day, -1);
@@ -177,11 +177,12 @@ export function makeDiscord(get, db, clip) {
       return { more, errors };
     },
     /** Discord'dan projeye alınan videoya odasını yazar */
-    async tag({ clip: id, room }) {
+    async tag({ clip: id, room, id: post }) {
       const r = (await db.rooms()).find((x) => x.id === String(room));
-      if (!r || !/^m-[0-9a-f-]{36}$/.test(id)) throw new Fail("Video anlaşılamadı.");
-      await db.mark([id], "#" + r.name);
-      return "#" + r.name;
+      const msg = String(post || "").split(":")[0];
+      if (!r || !isId(msg) || !/^m-[0-9a-f-]{36}$/.test(id)) throw new Fail("Video anlaşılamadı.");
+      await db.mark([{ id, at: timeOf(msg) }], "#" + r.name);
+      return { source: "#" + r.name, posted: timeOf(msg) };
     },
     /** Discord'a yüklenen videonun güncel adresi (Discord adresleri bir günde eskitiyor) */
     async file({ room, id }) {
