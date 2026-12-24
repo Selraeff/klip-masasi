@@ -209,24 +209,6 @@ async function postToProject(id) {
     if (await addClips(t.id, [row.id])) toast(`${t.name} projesine eklendi`);
   } finally { if (bar.isConnected) closeSheet(); }
 }
-// Hangi odalar izlensin?
-async function dcSheet() {
-  sheet("Discord odaları", `<div class="stack" id="dc"><p class="dim"><i class="busy"></i> Odalar geliyor</p></div>`);
-  const el = $("#dc"); let r;
-  try { r = await backend.discord("rooms"); } catch (e) { el.innerHTML = `<p class="note warn">${esc(e.message)}</p>`; return; }
-  const more = r.invite ? `<a class="btn wide" href="${esc(r.invite)}" target="_blank" rel="noopener">${icon("plus")} ${r.servers.length ? "Başka sunucuya" : "Sunucuna"} botu ekle</a>` : "";
-  const draw = () => { if (!el.isConnected) return; el.innerHTML = !r.on ? `<p>Discord henüz bağlanmadı. Yönetici botu kurunca odaları buradan seçebilirsin.</p>` : !r.servers.length ? `<p>Bot henüz hiçbir Discord sunucusunda değil. Sunucuyu yöneten kişi ekleyebilir. Ekledikten sonra bu pencereyi yeniden aç.</p>${more}`
-    : `<p class="dim">Seçtiğin odalara atılan klipler, Klipler sayfasındaki Discord bölümünde gün gün görünür. Seçim bütün ekip için geçerli.</p>${r.servers.map((s) => `<h3>${esc(s.name)}</h3><div class="stack" style="gap:8px">${s.rooms.map((c) => `<button class="pick" data-room="${c.id}" aria-pressed="${S.rooms.has(c.id)}"><span class="emo" style="font-size:24px;font-weight:800">#</span><span style="flex:1;min-width:0"><b class="cut" style="display:block">${esc(c.name)}</b><span class="small dim cut" style="display:block">${esc(c.group) || "&nbsp;"}</span></span><span class="mark">${icon("check")}</span></button>`).join("") || `<p class="dim">Botun görebildiği yazı odası yok.</p>`}</div>`).join("")}${more}<button class="btn main wide" data-close>Tamam</button>`; };
-  draw();
-  el.onclick = async (e) => {
-    const b = e.target.closest("[data-room]"); if (!b || b.disabled) return;
-    const id = b.dataset.room, on = !S.rooms.has(id), s = r.servers.find((x) => x.rooms.some((c) => c.id === id));
-    b.disabled = true; b.setAttribute("aria-pressed", on);
-    try { await backend.discord("choose", { id, on }); if (on) S.rooms.set(id, { id, guild_id: s.id, guild: s.name, name: s.rooms.find((c) => c.id === id).name }); else { S.rooms.delete(id); V.rooms.delete(id); } V.loadedFor = ""; render(); } catch (err) { oops(err); }
-    b.disabled = false; b.setAttribute("aria-pressed", S.rooms.has(id));
-  };
-}
-
 // ---- favoriler ----
 const listSub = (l) => [l.streamer_id ? S.streamers.get(l.streamer_id)?.name : "", l.shared ? "" : "Sadece sen", l.owner !== S.me ? S.people.get(l.owner)?.name : ""].filter(Boolean).join(" · ");
 const sortedLists = () => vals("lists").sort((a, b) => (b.owner === S.me) - (a.owner === S.me) || a.created - b.created);
@@ -290,7 +272,7 @@ function drawTeam() {
     <button class="btn main wide" data-a="invite">${icon("team")} Arkadaşını çağır</button>
     ${installer ? `<button class="btn wide" data-a="install">${icon("save")} Uygulama olarak kur</button>` : ""}
     <div><div class="dayhead"><h2>Kişiler</h2></div><div class="stack" style="gap:8px">${vals("people").filter((p) => p.status !== "blocked").sort((a, b) => a.created - b.created).map((p) => { const at = (S.presence[p.id] || []).map((x) => S.projects.get(x)?.name).filter(Boolean)[0]; return `<div class="pick">${face(p, isOn(p.id))}<div style="flex:1;min-width:0"><b>${esc(p.name)}</b><p class="small dim cut">${isOn(p.id) ? (at ? esc(at) + " projesinde" : "Çevrimiçi") : "Çevrimdışı"}</p></div></div>`; }).join("")}</div></div>
-    <div><div class="dayhead"><h2>Discord</h2></div><button class="pick" data-a="dcSheet"><span style="color:#7d8bff;padding-left:8px">${icon("chat")}</span><span style="flex:1;min-width:0"><b>${S.rooms.size ? `${S.rooms.size} oda izleniyor` : "Oda seç"}</b><br><span class="small dim cut" style="display:block">${S.rooms.size ? esc(roomList().map((r) => "#" + r.name).join(", ")) : "Odalara atılan klipler Klipler sayfasında görünür."}</span></span></button></div>
+    <div><div class="dayhead"><h2>Discord</h2></div>${S.rooms.size ? `<button class="pick" data-a="dcOpen"><span style="color:#7d8bff;padding-left:8px">${icon("chat")}</span><span style="flex:1;min-width:0"><b>${S.rooms.size} oda izleniyor</b><br><span class="small dim cut" style="display:block">${esc(roomList().map((r) => "#" + r.name).join(", "))}</span></span></button>` : `<p class="dim">Henüz oda seçilmedi. Yönetici odaları yönetim panelinden seçince atılan klipler Klipler sayfasında görünür.</p>`}</div>
     <div><div class="dayhead"><h2>YouTube</h2></div><button class="pick" data-a="ytSetup"><span style="color:var(--heart);padding-left:8px">${icon("yt")}</span><span style="flex:1"><b>${yt ? "Doğrudan yükleme açık" : "Doğrudan yüklemeyi aç"}</b><br><span class="small dim">${yt ? "Yükleyen kişi kendi YouTube hesabını seçer." : "Bir kez Google istemci kimliği girilir."}</span></span></button></div>
     <button class="btn bad wide" data-a="signOut">Bu cihazdan çık</button>`);
 }
@@ -441,7 +423,7 @@ const actions = {
   shift: (d) => { const n = (Date.parse(V.to) - Date.parse(V.from)) / 86400000 + 1; const b = addDays(V.to, n * d.n); setRange(addDays(b > today() ? today() : b, 1 - n), b); },
   range: (d) => setRange(d.from, d.to), dates: () => dates(V.from, V.to, "Klipleri getir", setRange, 61), filters, clearFilters: () => { clearFilters(); V.q = ""; $("#q").value = ""; render(); },
   who: (d) => { if (d.dc) return setSource(!V.dc); if (!d.role && !d.st) setSource(false); if (d.role) { V.sts.clear(); V.role = V.role === d.role ? null : d.role; } else if (d.st) { const s = +d.st; V.sts.has(s) ? V.sts.delete(s) : V.sts.add(s); } else { V.sts.clear(); V.role = null; } V.shown = 48; render(); },
-  more: () => { V.shown += 48; render(); }, post: (d) => openPost(d.id), postToProject: (d) => postToProject(d.id), dcSheet,
+  more: () => { V.shown += 48; render(); }, post: (d) => openPost(d.id), postToProject: (d) => postToProject(d.id), dcOpen: () => { setSource(true); location.hash = "#/klipler"; },
   room: (d) => { if (!d.id) V.rooms.clear(); else if (!V.rooms.delete(d.id)) V.rooms.add(d.id); V.shown = 48; render(); },
   watch: (d) => { W = { ids: (d.ctx ? favShown(d.ctx) : filtered()).map((c) => c.id) }; W.i = Math.max(0, W.ids.indexOf(d.id)); watch(); },
   favRange: (d) => { Object.assign(F, { from: d.from, to: d.to }); render(); }, favWho: (d) => { F.st = +d.st || null; render(); },

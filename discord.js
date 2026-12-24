@@ -38,17 +38,20 @@ export function videosIn(m) {
 }
 const blank = (m) => [0, 19].includes(m.type) && !m.content && !["attachments", "embeds", "sticker_items", "components", "message_snapshots"].some((k) => m[k]?.length) && !m.poll;
 
-// get(yol) -> {status, json}; clip(id) -> kayıtlı klip (yoksa Kick'ten alır);
-// db -> {rooms(), addRoom(row), dropRoom(id), days(ids), saveDay(row), posts(room, from, to), swapPosts(rows, dropIds)}
+// get(yol, anahtar) -> {status, json}; clip(id) -> kayıtlı klip (yoksa Kick'ten alır);
+// db -> {conf(), saveConf(patch), rooms(), addRoom(row), dropRoom(id), days(ids), saveDay(row), posts(room, from, to), swapPosts(rows, dropIds)}
 export function makeDiscord(get, db, clip) {
-  async function ask(path, gone = "Bu Discord odası artık yok.") {
+  let conf = {};
+  const load = async () => (conf = (await db.conf()) || {});
+  async function ask(path, gone = "Bu Discord odası artık yok.", token = conf.token) {
+    if (!token) throw new Fail("Discord henüz bağlanmadı. Yönetim panelinden bağlanması gerekiyor.");
     for (let tries = 0; ; tries++) {
       let r;
-      try { r = await get(path); } catch { throw new Fail("Discord'a ulaşılamadı. Biraz sonra yeniden dene."); }
+      try { r = await get(path, token); } catch { throw new Fail("Discord'a ulaşılamadı. Biraz sonra yeniden dene."); }
       if (r.status === 200) return r.json;
       const wait = (Number(r.json?.retry_after) || 1) * 1000;
       if (r.status === 429 && tries < 4 && wait <= 6000) { await new Promise((ok) => setTimeout(ok, wait + 100)); continue; }
-      throw new Fail(r.status === 0 ? "Discord henüz bağlanmadı." : r.status === 401 ? "Discord bağlantısı kopmuş. Botun anahtarını yenilemek gerekiyor." : r.status === 403 ? "Botun bu odayı görme izni yok." : r.status === 404 ? gone
+      throw new Fail(r.status === 401 ? "Discord botun anahtarını kabul etmedi. Yönetim panelinden yeni anahtar girmek gerekiyor." : r.status === 403 ? "Botun bu odayı görme izni yok." : r.status === 404 ? gone
         : r.status === 429 ? "Discord şu an çok meşgul. Biraz sonra yeniden dene." : `Discord yanıt vermedi (hata ${r.status}).`);
     }
   }
@@ -98,28 +101,51 @@ export function makeDiscord(get, db, clip) {
   }
 
   const invite = (id) => `https://discord.com/oauth2/authorize?client_id=${id}&scope=bot&permissions=${READ}`;
-  return {
-    /** Seçilebilecek odalar */
-    async rooms() {
-      let me;
-      try { me = await ask("/users/@me"); } catch (e) { if (e.message === "Discord henüz bağlanmadı.") return { on: false, servers: [] }; throw e; }
-      const servers = [];
-      for (const g of (await ask("/users/@me/guilds")).slice(0, 15)) {
-        const all = await ask(`/guilds/${g.id}/channels`), top = new Map(all.filter((c) => c.type === 4).map((c) => [c.id, c]));
-        servers.push({ id: g.id, name: g.name, rooms: all.filter((c) => c.type === 0 || c.type === 5).map((c) => ({ id: c.id, name: c.name, group: top.get(c.parent_id)?.name || "", at: [top.get(c.parent_id)?.position ?? -1, c.position] }))
-          .sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1]).map(({ at: _, ...c }) => c) });
-      }
-      return { on: true, bot: me.username, invite: invite(me.id), servers };
+  // Panelin gördüğü: bot, sunucu ve seçilebilecek odalar. Botun anahtarı hiçbir zaman geri verilmez.
+  async function status() {
+    if (!conf.token) return { on: false };
+    const [me, app, guilds] = await Promise.all([ask("/users/@me"), ask("/applications/@me"), ask("/users/@me/guilds")]);
+    if (!conf.guild_id && guilds.length === 1) { await db.saveConf({ guild_id: guilds[0].id }); await load(); }
+    const g = guilds.find((x) => x.id === conf.guild_id), out = { on: true, bot: me.username, app: app.id, invite: invite(app.id), reads: !!(app.flags & (3 << 18)), servers: guilds.map(({ id, name }) => ({ id, name })), guild: g?.id || null, lost: !!conf.guild_id && !g, rooms: [] };
+    if (!g) return out;
+    const all = await ask(`/guilds/${g.id}/channels`), top = new Map(all.filter((c) => c.type === 4).map((c) => [c.id, c])), chosen = new Map((await db.rooms()).map((r) => [r.id, r.name]));
+    out.rooms = all.filter((c) => c.type === 0 || c.type === 5).map((c) => ({ id: c.id, name: c.name, group: top.get(c.parent_id)?.name || "", on: chosen.delete(c.id), at: [top.get(c.parent_id)?.position ?? -1, c.position] }))
+      .sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1]).map(({ at: _, ...c }) => c);
+    for (const [id, name] of chosen) out.rooms.push({ id, name, group: "Discord'dan silinmiş", on: true });
+    return out;
+  }
+  const steps = {
+    async status() {},
+    async connect({ token }) {
+      token = String(token || "").trim().replace(/^Bot\s+/i, "");
+      if (!/^[\w-]{20,}\.[\w-]{4,}\.[\w-]{20,}$/.test(token)) throw new Fail("Bu bir bot anahtarına benzemiyor. Discord'daki Bot bölümünde “Reset Token” deyince çıkan anahtarı yapıştır.");
+      await ask("/applications/@me", undefined, token);
+      await db.saveConf({ token });
     },
-    async choose({ id, on }) {
+    // Tek sunucu izlenir; sunucu değişince eskisinin odaları kalkar.
+    async guild({ id }) {
+      if (!(await ask("/users/@me/guilds")).some((g) => g.id === id)) throw new Fail("Bot bu sunucuda değil.");
+      await db.saveConf({ guild_id: id });
+      for (const r of await db.rooms()) if (r.guild_id !== id) await db.dropRoom(r.id);
+    },
+    async room({ id, on }) {
       if (!isId(id)) throw new Fail("Oda anlaşılamadı.");
       if (!on) return db.dropRoom(String(id));
       const c = await ask(`/channels/${id}`);
-      if (c.type !== 0 && c.type !== 5) throw new Fail("Yalnızca yazı odaları seçilebilir.");
+      if (c.guild_id !== conf.guild_id || (c.type !== 0 && c.type !== 5)) throw new Fail("Bu oda seçilemez.");
       await ask(`/channels/${id}/messages?limit=1`); // bot okuyamıyorsa seçerken söylensin
       await db.addRoom({ id: c.id, guild_id: c.guild_id, guild: (await ask(`/guilds/${c.guild_id}`)).name, name: c.name, added: Date.now() });
     },
+  };
+  return {
+    /** Yalnızca yönetim paneli: do = status | connect | guild | room */
+    async panel({ do: what = "status", ...a }) {
+      if (!Object.hasOwn(steps, what)) throw new Fail("Bilinmeyen istek.");
+      await load(); await steps[what](a); await load();
+      return status();
+    },
     async sync({ first, last }) {
+      await load();
       const today = dayOf(Date.now());
       if (![first, last].every((d) => /^\d{4}-\d\d-\d\d$/.test(d))) throw new Fail("Tarih anlaşılamadı.");
       if (last > today) last = today;
@@ -150,6 +176,7 @@ export function makeDiscord(get, db, clip) {
     async file({ room, id }) {
       const [msg, n] = String(id || "").split(":f");
       if (!isId(msg) || !isId(room) || !/^\d$/.test(n || "") || !(await db.rooms()).some((r) => r.id === String(room))) throw new Fail("Video anlaşılamadı.");
+      await load();
       const a = (await ask(`/channels/${room}/messages/${msg}`, "Bu mesaj Discord'dan silinmiş.")).attachments?.[+n];
       if (!https(a?.url)) throw new Fail("Bu video Discord'dan silinmiş.");
       return { url: a.url, name: a.filename, size: a.size, type: a.content_type || "video/mp4" };
