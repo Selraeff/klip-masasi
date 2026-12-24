@@ -1,5 +1,6 @@
 // Uygulamanın bellekteki hali, sunucuyla eşitleme ve ortak işlemler.
 import { backend, TABLES } from "./backend.js";
+import { sweep } from "./drive.js";
 import { oops, store, uid } from "./ui.js";
 
 export const S = { me: null, clips: new Map(), presence: {}, ready: false };
@@ -9,7 +10,7 @@ let paint = () => {}, queued = false;
 export const setPaint = (fn) => (paint = fn);
 export const render = () => { if (!queued) { queued = true; queueMicrotask(() => { queued = false; paint(); }); } };
 
-const CHILD = { lists: [["favs", "list_id"]], projects: [["items", "project_id"], ["activity", "project_id"], ["videos", "project_id"]] };
+const CHILD = { lists: [["favs", "list_id"]], projects: [["items", "project_id"], ["activity", "project_id"], ["videos", "project_id"], ["renders", "id"]] };
 const hot = new Map(); // az önce burada değişen alanlar; sunucudan dönen eski yankı üstüne yazmasın
 
 function dropLocal(table, id) {
@@ -95,6 +96,14 @@ export async function del(table, id) {
   const old = S[table].get(id);
   dropLocal(table, id); render();
   try { await backend.remove(table, id); } catch (e) { if (old) S[table].set(id, old); render(); oops(e); }
+}
+
+// Projeyle birlikte Drive'daki videosu ve yalnızca onda kullanılan kendi medyası da silinir.
+export async function delProject(id) {
+  const old = S.projects.get(id);
+  S.projects.delete(id); render();
+  try { await backend.dropProject(id); dropLocal("projects", id); sweep(); } catch (e) { S.projects.set(id, old); oops(e); }
+  render();
 }
 
 // ---- seçiciler ----

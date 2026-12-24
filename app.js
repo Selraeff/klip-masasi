@@ -1,7 +1,7 @@
 import { backend, isLocal } from "./backend.js";
 import { addDays, dayOf, dayStart } from "./kick.js";
 import * as editor from "./editor.js";
-import { S, KEEPS, activeStreamers, add, addClips, addFav, clipFavs, connect, del, favChoice, isOn, listFavs, meP, newProject, patch, projectItems, projects, render, setPaint, setTarget, span, streamer, streamerName, target, total, vals } from "./state.js";
+import { S, KEEPS, activeStreamers, add, addClips, addFav, clipFavs, connect, del, favChoice, isOn, listFavs, liveFav, meP, newProject, patch, projectItems, projects, render, setPaint, setTarget, span, streamer, streamerName, target, total, vals } from "./state.js";
 import { $, ago, clock, closeSheet, count, dayName, esc, face, icon, left, mascot, oops, sheet, sheetOpen, shortDay, store, time, toast, uid, weekday } from "./ui.js";
 import { attach, detach } from "./player.js";
 import { dropOldVideos } from "./studio.js";
@@ -30,7 +30,7 @@ function frame(key, html) {
   return true;
 }
 const TABS = [["klipler", "clip", "Klipler"], ["favoriler", "heart", "Favoriler"], ["projeler", "film", "Projeler"], ["yayincilar", "user", "Yayıncılar"], ["ekip", "team", "Ekip"]];
-const PARENT = { liste: "favoriler", proje: "projeler" };
+const PARENT = { liste: "favoriler", kisi: "favoriler", proje: "projeler" };
 
 const views = {
   klipler: { html: () => `
@@ -39,7 +39,8 @@ const views = {
       <div class="in"><div class="whos" id="who"></div><div class="searchbar"><input type="search" id="q" placeholder="Klip, yayıncı veya kategori ara" aria-label="Klip ara" value="${esc(V.q)}"><button class="ico" data-a="filters" aria-label="Filtreler">${icon("filter")}</button></div>
       <div id="status" class="row small dim wrap" style="min-height:44px"></div><div id="grid"></div></div>`, draw: drawClips, enter: () => loadClips() },
   favoriler: { html: () => `<header class="hero title"><div><h1>Favoriler</h1></div><button class="btn" data-a="editList">${icon("plus")} Liste aç</button>${mascot()}</header><div class="in" id="lists"></div>`, draw: drawLists },
-  liste: { html: () => `<div id="list"></div>`, draw: drawList },
+  liste: { html: () => `<div id="list"></div>`, draw: (id) => drawFavs("l:" + id) },
+  kisi: { html: () => `<div id="list"></div>`, draw: (id) => drawFavs("p:" + id) },
   projeler: { html: () => `<header class="hero title"><div><h1>Projeler</h1></div><button class="btn" data-a="createProject">${icon("plus")} Proje oluştur</button>${mascot()}</header><div class="in" id="projs"></div>`, draw: drawProjects },
   proje: editor.view,
   yayincilar: { html: () => `<header class="hero title"><div><h1>Yayıncılar</h1></div><button class="btn" data-a="findStreamer">${icon("plus")} Yayıncı ekle</button>${mascot()}</header><div class="in stack"><div id="roles"></div><div id="sts"></div></div>`, draw: drawStreamers },
@@ -56,7 +57,7 @@ function paint() {
   v.draw(id);
   if (fresh) v.enter?.(id);
   backend.lookAt(page === "proje" ? id : null);
-  const p = page === "klipler" || page === "liste" ? target() : null, items = p ? projectItems(p.id) : [];
+  const p = ["klipler", "liste", "kisi"].includes(page) ? target() : null, items = p ? projectItems(p.id) : [];
   part("dock", editor.jobBar(page === "proje" && id) || (p ? `<div class="dock"><a class="grow cut" href="#/proje/${p.id}"><b>${esc(p.name)}</b><br><span class="small num">${items.length} klip, ${time(total(items))}</span></a><button class="ico" data-a="pickProject" aria-label="Projeyi değiştir">${icon("down")}</button><a class="btn sun" href="#/proje/${p.id}">Aç</a></div>` : ""));
   refreshSheet?.();
 }
@@ -142,19 +143,38 @@ function drawClips() {
 // ---- favoriler ----
 const listSub = (l) => [l.streamer_id ? S.streamers.get(l.streamer_id)?.name : "", l.shared ? "" : "Sadece sen", l.owner !== S.me ? S.people.get(l.owner)?.name : ""].filter(Boolean).join(" · ");
 const sortedLists = () => vals("lists").sort((a, b) => (b.owner === S.me) - (a.owner === S.me) || a.created - b.created);
+// Bir kişinin favorileri: görebildiğin listelere onun ekledikleri (aynı klip iki listedeyse bir kez).
+const personFavs = (pid) => [...new Map(vals("favs").filter((f) => f.added_by === pid && liveFav(f) && S.clips.has(f.clip_id)).map((f) => [f.clip_id, f])).values()];
 function drawLists() {
-  part("lists", `<div class="cards">${sortedLists().map((l, k) => {
+  const ps = vals("people").filter((p) => p.status !== "blocked").sort((a, b) => (b.id === S.me) - (a.id === S.me) || a.created - b.created);
+  part("lists", `${ps.length > 1 ? `<div class="whos">${ps.map((p) => { const n = personFavs(p.id).length; return `<a class="who ${n ? "" : "zero"}" href="#/kisi/${p.id}" aria-label="${esc(p.name)}, ${n} favori"><span class="ring" style="--c:${esc(p.color)}"><b>${esc(p.name[0].toLocaleUpperCase("tr"))}</b><span class="n">${n}</span></span><span class="cut">${p.id === S.me ? "Sen" : esc(p.name)}</span></a>`; }).join("")}</div><div class="dayhead"><h2>Listeler</h2></div>` : ""}<div class="cards">${sortedLists().map((l, k) => {
     const fs = listFavs(l.id).sort((a, b) => b.at - a.at), pics = fs.slice(0, 1).map((f) => `<img src="${esc(S.clips.get(f.clip_id).thumb)}" alt="" loading="lazy">`).join("");
     return `<a class="box jar" href="#/liste/${l.id}"><div class="top" style="--c:var(--${["coral", "sky", "mint", "peach", "butter"][k % 5]})">${pics}<span class="emo">${esc(l.emoji)}</span><span class="n">${fs.length} klip</span></div><h3>${esc(l.name)}</h3><p class="small dim">${esc(listSub(l)) || "&nbsp;"}</p></a>`; }).join("")}</div>`);
 }
-function drawList(id) {
-  const l = S.lists.get(id);
-  if (!l) return part("list", `<div class="empty"><b>Bu liste artık yok</b><a class="btn" href="#/favoriler">Favorilere dön</a></div>`);
-  const fs = listFavs(id), days = {};
-  fs.forEach((f) => { const c = S.clips.get(f.clip_id); (days[dayOf(c.created)] ||= []).push(c); });
-  part("list", `<header class="hero"><div class="head"><a class="ico" href="#/favoriler" aria-label="Geri">${icon("left")}</a><h1>${esc(l.emoji)} ${esc(l.name)}</h1>${l.owner === S.me ? `<button class="ico" data-a="editList" data-id="${id}" aria-label="Listeyi düzenle">${icon("edit")}</button>` : ""}</div></header><div class="in">
-    ${fs.length ? `<div class="row wrap"><button class="btn main" data-a="projectFrom" data-list="${id}">${icon("film")} Hepsinden video yap</button><span class="dim small">${fs.length} klip, ${time(fs.reduce((s, f) => s + S.clips.get(f.clip_id).duration, 0))}</span></div>` : `<div class="empty"><b>Liste boş</b><p>Kliplerdeki kalbe dokununca hangi listeye, ne kadar süreyle ekleneceğini seçebilirsin.</p><a class="btn main" href="#/klipler">Kliplere git</a></div>`}
-    ${Object.keys(days).sort().reverse().map((d) => `<div class="dayhead"><h2>${dayName(d)}</h2><button class="btn" style="min-height:44px" data-a="projectFrom" data-list="${id}" data-day="${d}">Bu günü videoya ekle</button></div><div class="grid">${days[d].sort((a, b) => b.views - a.views).map((c) => card(c, "l:" + id)).join("")}</div>`).join("")}</div>`);
+// Liste ve kişi sayfasındaki süzgeç; başka sayfaya geçince sıfırlanır.
+const F = { ctx: "", from: "", to: "", st: null };
+const favClips = (ctx) => (ctx[0] === "l" ? listFavs(ctx.slice(2)) : personFavs(ctx.slice(2))).map((f) => S.clips.get(f.clip_id));
+const favShown = (ctx) => favClips(ctx).filter((c) => { const d = dayOf(c.created); return ctx !== F.ctx || ((!F.from || (d >= F.from && d <= F.to)) && (!F.st || c.streamer_id === F.st)); })
+  .sort((a, b) => dayOf(b.created).localeCompare(dayOf(a.created)) || b.views - a.views);
+function drawFavs(ctx) {
+  const id = ctx.slice(2), l = ctx[0] === "l" ? S.lists.get(id) : null, who = l ? null : S.people.get(id), t = today();
+  if (!l && !who) return part("list", `<div class="empty"><b>${ctx[0] === "l" ? "Bu liste artık yok" : "Bu kişi artık yok"}</b><a class="btn" href="#/favoriler">Favorilere dön</a></div>`);
+  if (F.ctx !== ctx) Object.assign(F, { ctx, from: "", to: "", st: null });
+  const all = favClips(ctx), own = who?.id === S.me, set = [...new Set(all.map((c) => dayOf(c.created)))].sort();
+  const n = {}; all.filter((c) => { const d = dayOf(c.created); return !F.from || (d >= F.from && d <= F.to); }).forEach((c) => (n[c.streamer_id] = (n[c.streamer_id] || 0) + 1));
+  const sts = [...new Set(all.map((c) => c.streamer_id))].map((x) => S.streamers.get(x)).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name, "tr"));
+  if (F.st && !sts.some((x) => x.id === F.st)) F.st = null;
+  const rows = favShown(ctx), days = {}, one = F.from && F.from === F.to, prev = set.findLast((d) => !F.from || d < F.from), next = F.from && set.find((d) => d > F.to);
+  rows.forEach((c) => (days[dayOf(c.created)] ||= []).push(c));
+  const step = (d, side, label) => `<button class="ico" data-a="favRange" data-from="${d || ""}" data-to="${d || ""}" aria-label="${label}" ${d ? "" : `disabled style="opacity:.3"`}>${icon(side)}</button>`;
+  part("list", `<header class="hero"><div class="head"><a class="ico" href="#/favoriler" aria-label="Geri">${icon("left")}</a><h1>${l ? `${esc(l.emoji)} ${esc(l.name)}` : own ? "Senin favorilerin" : `${esc(who.name)} favorileri`}</h1>${l?.owner === S.me ? `<button class="ico" data-a="editList" data-id="${id}" aria-label="Listeyi düzenle">${icon("edit")}</button>` : ""}</div>
+    ${all.length ? `<div class="day favday">${step(prev, "left", "Önceki favori günü")}<button class="title" data-a="favDates">${!F.from ? `<b>Bütün günler</b><span>${set.length} günün favorileri</span>` : one ? `<b>${dayName(F.from)}</b><span>${F.from === t ? "Bugün, " : F.from === addDays(t, -1) ? "Dün, " : ""}${weekday(F.from)}</span>` : `<b>${shortDay(F.from)} – ${shortDay(F.to)}</b><span>${(Date.parse(F.to) - Date.parse(F.from)) / 86400000 + 1} gün</span>`}</button>${step(next, "right", "Sonraki favori günü")}</div>
+    <div class="chips"><button class="chip" data-a="favRange" data-from="" data-to="" aria-pressed="${!F.from}">Tümü</button>${RANGES().map(([x, a, b]) => `<button class="chip" data-a="favRange" data-from="${a}" data-to="${b}" aria-pressed="${F.from === a && F.to === b}">${x}</button>`).join("")}<button class="chip" data-a="favDates">Tarih seç</button></div>` : ""}</header><div class="in">
+    ${sts.length > 1 ? `<div class="whos"><button class="who" data-a="favWho" aria-pressed="${!F.st}"><span class="ring">${icon("team")}<span class="n">${Object.values(n).reduce((x, y) => x + y, 0)}</span></span><span class="cut">Herkes</span></button>${sts.map((x) => `<button class="who ${n[x.id] ? "" : "zero"}" data-a="favWho" data-st="${x.id}" aria-pressed="${F.st === x.id}"><span class="ring"><img src="${esc(x.avatar)}" alt=""><span class="n">${n[x.id] || 0}</span></span><span class="cut">${esc(x.name)}</span></button>`).join("")}</div>` : ""}
+    ${rows.length ? `<div class="row wrap" style="margin-top:14px"><button class="btn main" data-a="projectFrom" data-ctx="${ctx}">${icon("film")} ${rows.length < all.length ? "Bunlardan" : "Hepsinden"} video yap</button><span class="dim small">${rows.length} klip, ${time(rows.reduce((x, c) => x + c.duration, 0))}</span></div>`
+      : all.length ? `<div class="empty"><b>Bu tarihte favori yok</b><button class="btn" data-a="favRange" data-from="" data-to="">Bütün günleri göster</button></div>`
+      : l || own ? `<div class="empty"><b>${l ? "Liste boş" : "Henüz favorin yok"}</b><p>Kliplerdeki kalbe dokununca hangi listeye, ne kadar süreyle ekleneceğini seçebilirsin.</p><a class="btn main" href="#/klipler">Kliplere git</a></div>` : `<div class="empty">${mascot()}<b>${esc(who.name)} henüz favori eklemedi</b><p>Eklediği klipler burada gün gün görünür.</p></div>`}
+    ${Object.keys(days).map((d) => `<div class="dayhead"><h2>${dayName(d)}</h2>${Object.keys(days).length > 1 ? `<button class="btn" style="min-height:44px" data-a="projectFrom" data-ctx="${ctx}" data-day="${d}">Bu günü videoya ekle</button>` : ""}</div><div class="grid">${days[d].map((c) => card(c, ctx)).join("")}</div>`).join("")}</div>`);
 }
 
 // ---- projeler ----
@@ -271,7 +291,7 @@ function editList(id, clipId) {
   const l = S.lists.get(id), c = S.clips.get(clipId); let emoji = l?.emoji || "😂";
   sheet(l ? "Listeyi düzenle" : "Yeni favori listesi", `<form id="lf" class="stack"><label class="f">Listenin adı<input type="text" name="n" required maxlength="60" value="${esc(l?.name)}" placeholder="Örneğin: Komik anlar"></label><div class="emos">${EMOJIS.map((x) => `<button type="button" data-e="${x}" aria-pressed="${x === emoji}">${x}</button>`).join("")}</div>
     <label class="f">Yayıncıya özel mi?<select name="s"><option value="">Hayır, herkesin klipleri</option>${activeStreamers().map((s) => `<option value="${s.id}" ${l?.streamer_id === s.id ? "selected" : ""}>Yalnızca ${esc(s.name)}</option>`).join("")}</select><small>Seçersen liste, o yayıncının klibini favorilerken en üstte çıkar.</small></label>
-    <label class="toggle"><span><b>Ekip de görsün</b><br><small class="dim">Kapalıysa yalnızca sen görürsün.</small></span><input type="checkbox" name="sh" ${l?.shared === false ? "" : "checked"}></label>
+    <label class="toggle"><span><b>Ekip de görsün</b><br><small class="dim">Açıkken herkes görür ve klip ekleyebilir. Kapalıysa yalnızca sen görürsün.</small></span><input type="checkbox" name="sh" ${l?.shared === false ? "" : "checked"}></label>
     <button class="btn main wide">Kaydet</button>${l ? `<button type="button" class="btn bad wide" data-del>Listeyi sil</button>` : ""}</form>`);
   $("#lf").onclick = (e) => {
     const b = e.target.closest("[data-e]");
@@ -305,11 +325,11 @@ function filters() {
 const clearFilters = () => Object.assign(V, { min: 0, len: "", cat: "", hideFav: false, hideUsed: false, hideMature: false });
 
 function setRange(a, b) { if (a > b) [a, b] = [b, a]; Object.assign(V, { from: a, to: b > today() ? today() : b, shown: 48, errors: {} }); loadClips(); }
-function dates() {
-  sheet("Tarih seç", `<form id="df" class="stack"><div class="two"><label class="f">Başlangıç<input type="date" name="a" value="${V.from}" max="${today()}" required></label><label class="f">Bitiş<input type="date" name="b" value="${V.to}" max="${today()}" required></label></div><p class="small dim">Tek gün için ikisini aynı seç. En çok iki ay seçilebilir.</p><button class="btn main wide">Klipleri getir</button></form>`);
+function dates(from, to, yes, go, most = 0) {
+  sheet("Tarih seç", `<form id="df" class="stack"><div class="two"><label class="f">Başlangıç<input type="date" name="a" value="${from}" max="${today()}" required></label><label class="f">Bitiş<input type="date" name="b" value="${to}" max="${today()}" required></label></div><p class="small dim">Tek gün için ikisini aynı seç.${most ? " En çok iki ay seçilebilir." : ""}</p><button class="btn main wide">${yes}</button></form>`);
   const f = $("#df");
-  f.a.onchange = () => { if (f.a.value && (V.from === V.to || f.b.value < f.a.value)) f.b.value = f.a.value; };
-  f.onsubmit = async (e) => { e.preventDefault(); const a = f.a.value, b = f.b.value; if (Math.abs(Date.parse(b) - Date.parse(a)) > 61 * 86400000) return toast("En çok iki aylık aralık seçebilirsin."); await closeSheet(); setRange(a, b); };
+  f.a.onchange = () => { if (f.a.value && (from === to || f.b.value < f.a.value)) f.b.value = f.a.value; };
+  f.onsubmit = async (e) => { e.preventDefault(); const [a, b] = [f.a.value, f.b.value].sort(); if (most && Date.parse(b) - Date.parse(a) > most * 86400000) return toast("En çok iki aylık aralık seçebilirsin."); await closeSheet(); go(a, b); };
 }
 
 async function inviteSheet() {
@@ -330,10 +350,12 @@ function ytSetup() {
 // ---- eylemler ----
 const actions = {
   shift: (d) => { const n = (Date.parse(V.to) - Date.parse(V.from)) / 86400000 + 1; const b = addDays(V.to, n * d.n); setRange(addDays(b > today() ? today() : b, 1 - n), b); },
-  range: (d) => setRange(d.from, d.to), dates, filters, clearFilters: () => { clearFilters(); V.q = ""; $("#q").value = ""; render(); },
+  range: (d) => setRange(d.from, d.to), dates: () => dates(V.from, V.to, "Klipleri getir", setRange, 61), filters, clearFilters: () => { clearFilters(); V.q = ""; $("#q").value = ""; render(); },
   who: (d) => { if (d.role) { V.sts.clear(); V.role = V.role === d.role ? null : d.role; } else if (d.st) { const s = +d.st; V.sts.has(s) ? V.sts.delete(s) : V.sts.add(s); } else { V.sts.clear(); V.role = null; } V.shown = 48; render(); },
   more: () => { V.shown += 48; render(); },
-  watch: (d) => { W = { ids: d.ctx.startsWith("l:") ? listFavs(d.ctx.slice(2)).map((f) => S.clips.get(f.clip_id)).sort((a, b) => dayOf(b.created).localeCompare(dayOf(a.created)) || b.views - a.views).map((c) => c.id) : filtered().map((c) => c.id) }; W.i = Math.max(0, W.ids.indexOf(d.id)); watch(); },
+  watch: (d) => { W = { ids: (d.ctx ? favShown(d.ctx) : filtered()).map((c) => c.id) }; W.i = Math.max(0, W.ids.indexOf(d.id)); watch(); },
+  favRange: (d) => { Object.assign(F, { from: d.from, to: d.to }); render(); }, favWho: (d) => { F.st = +d.st || null; render(); },
+  favDates: () => dates(F.from || today(), F.to || today(), "Favorileri göster", (a, b) => { Object.assign(F, { from: a, to: b }); render(); }),
   step: (d) => { W.i += +d.n; watch(); },
   fav: async (d) => {
     if (clipFavs(d.id).length) return favSheet(d.id);
@@ -342,7 +364,7 @@ const actions = {
   },
   toProject: async (d) => { const t = target(); if (!t) return pickProject([d.id]); if (inTarget(d.id)) return toast("Bu klip projede var", "Yine ekle", () => addClips(t.id, [d.id])); if (await addClips(t.id, [d.id])) toast(`${t.name} projesine eklendi`); },
   pickProject: () => pickProject(), findStreamer, editRole: (d) => editRole(d.id), editList: (d) => editList(d.id, d.clip),
-  projectFrom: (d) => pickProject(listFavs(d.list).map((f) => S.clips.get(f.clip_id)).filter((c) => !d.day || dayOf(c.created) === d.day).sort((a, b) => a.created - b.created).map((c) => c.id)),
+  projectFrom: (d) => pickProject(favShown(d.ctx).filter((c) => !d.day || dayOf(c.created) === d.day).sort((a, b) => a.created - b.created).map((c) => c.id)),
   createProject: () => {
     const favs = [...new Set(vals("favs").filter((f) => (!f.expires || f.expires > Date.now()) && dayOf(S.clips.get(f.clip_id)?.created || 0) === today()).map((f) => f.clip_id))];
     sheet("Proje oluştur", `<form id="cp" class="stack"><label class="f">Projenin adı<input type="text" name="n" maxlength="80" required value="${esc(dayName(today()) + " klipleri")}"></label>${favs.length ? `<label class="toggle"><span><b>Bugünün favorileriyle başla</b><br><small class="dim">${favs.length} klip eklenir.</small></span><input type="checkbox" name="fv" checked></label>` : ""}<button class="btn main wide">Oluştur</button></form>`);

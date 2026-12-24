@@ -1,5 +1,5 @@
 // Klipleri bu cihazda keser, sesini ayarlar ve tek MP4'te birleştirir (WebCodecs).
-// Klip görüntüsü doğrudan Kick'ten okunur; hazırlanan video sunucuya yüklenmez.
+// Klip görüntüsü doğrudan Kick'ten okunur; hazırlanan video önce bu cihazda durur.
 
 import { drawCard, fontReady } from "./cards.js";
 
@@ -64,15 +64,12 @@ async function playlist(url, short, signal) {
 
 // Yalnızca kesilen aralığa denk gelen parçaları indirir (telefon kotasını korur).
 async function download(clip, start, end, short, signal) {
-  if (clip.parts) { // kendi uzun videon: başlık + yalnızca gereken parçalar; zaman damgaları videonun başına göredir
-    const blobs = [await (await grab(clip.init, { signal })).blob()];
-    for (const p of clip.parts) if (p.at + p.dur > start - 0.1 && p.at < end + 0.1) blobs.push(await (await grab(p.url, { signal })).blob());
+  if (clip.parts) { // kendi videon: başlık + yalnızca gereken parçalar; zaman damgaları videonun başına göredir
+    const need = clip.parts.filter((p) => p.at + p.dur > start - 0.1 && p.at < end + 0.1), blobs = [];
+    for (const p of [clip.init, { url: need[0].url, from: need[0].from, to: need.at(-1).to }]) blobs.push(await (await grab(p.url, { signal, headers: { ...(await clip.auth()), Range: `bytes=${p.from}-${p.to - 1}` } })).blob());
     return { blob: new Blob(blobs), base: 0 };
   }
-  if (clip.url) { // kendi medyan: dosyanın tamamı
-    const blob = await (await grab(clip.url, { signal })).blob();
-    return clip.kind === "image" ? { picture: await createImageBitmap(blob) } : { blob, at: 0 };
-  }
+  if (clip.kind === "image") return { picture: await createImageBitmap(await (await grab(clip.url, { signal })).blob()) };
   const all = await playlist(clip.playback, short, signal);
   const need = all.filter((s) => s.at + s.dur > start - 0.1 && s.at < end + 0.1);
   if (!need.length) throw new Error(`“${clip.title}” klibinde seçilen aralık boş.`);
@@ -234,6 +231,19 @@ export async function makeVideo({ name, items, format, fade, level, quality, onP
     await dest.drop();
     throw signal?.aborted ? new Cancelled() : e;
   } finally { lock?.release?.().catch(() => {}); }
+}
+
+/** Drive'daki hazır videoyu bu cihaza indirir. */
+export async function fetchVideo(name, url, headers, size, onProgress, signal) {
+  const r = await fetch(url, { headers, signal });
+  if (!r.ok) throw new Error(r.status === 404 ? "Bu video artık Drive'da yok." : "Video Drive'dan alınamadı. Biraz sonra yeniden dene.");
+  let got = 0, handle, out;
+  const count = new TransformStream({ transform(x, c) { got += x.length; onProgress(Math.min(1, got / size)); c.enqueue(x); } });
+  try { handle = await (await navigator.storage.getDirectory()).getFileHandle(name, { create: true }); out = await handle.createWritable(); } catch { out = null; } // yazılamıyorsa bellekte tut
+  const body = r.body.pipeThrough(count);
+  if (!out) return new Blob([await new Response(body).arrayBuffer()], { type: "video/mp4" });
+  await body.pipeTo(out);
+  return handle.getFile();
 }
 
 export async function savedVideo(name) {

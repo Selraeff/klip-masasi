@@ -3,7 +3,7 @@ import { makeKick } from "./kick.js";
 
 const config = (await import("./config.js")).default;
 export const isLocal = config.mode === "yerel";
-export const TABLES = ["people", "settings", "streamers", "roles", "lists", "favs", "projects", "items", "activity", "videos"];
+export const TABLES = ["people", "settings", "streamers", "roles", "lists", "favs", "projects", "items", "activity", "videos", "renders"];
 
 export const backend = isLocal ? await localBackend() : await supabaseBackend();
 
@@ -31,9 +31,9 @@ async function localBackend() {
     register: (name, pass) => enter("register", { name, pass }), // deneme modunda onay beklenmez
     login: (name, pass) => enter("login", { name, pass }),
     signOut: async () => localStorage.removeItem(slot),
-    async putMedia(path, blob) { const r = await fetch("/yerel/medya/" + path, { method: "PUT", headers: { "X-Token": token }, body: blob }); if (!r.ok) throw new Error("Dosya yüklenemedi."); },
-    mediaUrls: async (paths) => paths.map((p) => location.origin + "/yerel/medya/" + p),
-    dropMedia: (paths) => post("rpc", { name: "drop_media", args: { paths } }),
+    driveFiles: location.origin + "/yerel/drive/files/",
+    drive: (action, args = {}) => post("drive", { action, args }),
+    dropProject: (id) => post("rpc", { name: "drop_project", args: { id } }),
     list: (t, where = []) => db(t, "list", { where }),
     insert: (t, rows) => db(t, "insert", { rows: [rows].flat() }),
     upsert: (t, rows) => db(t, "upsert", { rows: [rows].flat() }),
@@ -67,7 +67,11 @@ async function supabaseBackend() {
   const fix = (e) => new Error(e?.message?.includes("KM:") ? e.message.split("KM:")[1] : /fetch|network/i.test(e?.message || "") ? "Bağlantı koptu. İnternetini kontrol et." : "İşlem kaydedilemedi: " + (e?.message || "bilinmeyen hata"));
   const ok = ({ data, error }) => { if (error) throw fix(error); return data; };
   const ensure = async () => { if (!(await sb.auth.getSession()).data.session) ok(await sb.auth.signInAnonymously()); };
-  const urls = new Map();
+  const call = async (name, action, args, lost) => {
+    const { data, error } = await sb.functions.invoke(name, { body: { action, ...args } });
+    if (error) { let m; try { m = (await error.context.json()).error; } catch { /* gövde yok */ } throw new Error(m || lost); }
+    return data.data;
+  };
   let channel = null, me = null, project = null;
   return {
     async session() {
@@ -85,27 +89,9 @@ async function supabaseBackend() {
       return r;
     },
     async signOut() { await sb.rpc("leave"); await sb.auth.signOut(); },
-    async putMedia(path, blob) {
-      for (let n = 0; ; n++) { // uzun yüklemede kısa kopmalar bütün işi bozmasın
-        const { error } = await sb.storage.from("medya").upload(path, blob, { contentType: blob.type, cacheControl: "31536000", upsert: false });
-        if (!error || (n && /exists|duplicate/i.test(error.message))) return;
-        if (/exceed|quota|size/i.test(error.message)) throw new Error("Ortak alan dolu. Eski medyalardan silip yeniden dene.");
-        if (n >= 4 || /security|unauthorized|jwt/i.test(error.message)) throw new Error("Dosya yüklenemedi. İnternetini kontrol edip yeniden dene.");
-        await new Promise((r) => setTimeout(r, 1000 * 2 ** n));
-      }
-    },
-    async mediaUrls(paths) { // özel adresler 1 saat geçerli; süresi dolmadan yenilenir
-      const old = urls.get(paths[0]); if (old && old.until > Date.now()) return old.list;
-      const list = [];
-      for (let k = 0; k < paths.length; k += 500) {
-        const { data, error } = await sb.storage.from("medya").createSignedUrls(paths.slice(k, k + 500), 3600);
-        if (error || data.some((d) => !d.signedUrl)) throw new Error("Bu medya artık yok.");
-        list.push(...data.map((d) => d.signedUrl));
-      }
-      urls.set(paths[0], { list, until: Date.now() + 3000000 });
-      return list;
-    },
-    async dropMedia(paths) { for (let k = 0; k < paths.length; k += 500) { const { error } = await sb.storage.from("medya").remove(paths.slice(k, k + 500)); if (error) throw new Error("Dosya silinemedi."); } },
+    driveFiles: "https://www.googleapis.com/drive/v3/files/",
+    drive: (action, args) => call("drive", action, args, "Drive bağlantısına ulaşılamadı. İnternetini kontrol et."),
+    async dropProject(id) { ok(await sb.rpc("drop_project", { p_id: id })); },
     async list(t, where = []) {
       const all = [];
       for (let at = 0; ; at += 1000) { // Supabase tek seferde en çok 1000 satır verir
@@ -120,11 +106,7 @@ async function supabaseBackend() {
     async upsert(t, rows) { ok(await sb.from(t).upsert(rows)); },
     async update(t, id, patch) { ok(await sb.from(t).update(patch).eq("id", id)); },
     async remove(t, id) { ok(await sb.from(t).delete().eq("id", id)); },
-    async kick(action, args) {
-      const { data, error } = await sb.functions.invoke("kick", { body: { action, ...args } });
-      if (error) { let m; try { m = (await error.context.json()).error; } catch { /* gövde yok */ } throw new Error(m || "Klip sunucusuna ulaşılamadı."); }
-      return data.data;
-    },
+    kick: (action, args) => call("kick", action, args, "Klip sunucusuna ulaşılamadı."),
     async live(onChange, onReset, onPresence) {
       let first = true;
       await sb.realtime.setAuth();

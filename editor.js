@@ -1,17 +1,19 @@
 // Proje düzenleyici: sıralama, kısaltma/uzatma, klibe özel ses, önizleme, video hazırlama ve YouTube.
 import { confirmSheet, part } from "./app.js";
 import { SECS, TEMPLATES, cardOf, drawCard, fontReady, hueOf, logo } from "./cards.js";
-import { S, add, addClips, del, isMedia, needClips, newProject, note, patch, projectItems, render, setTarget, span, streamerName, total, vals } from "./state.js";
+import { S, add, addClips, del, delProject, isMedia, needClips, newProject, note, patch, projectItems, render, setTarget, span, streamerName, total, vals } from "./state.js";
 import { backend } from "./backend.js";
-import { ROOM, addMedia, asPlaylist, dropMedia, openMedia } from "./media.js";
-import { Cancelled, QUALITIES, ZOOM, canMake, makeVideo, savedVideo } from "./studio.js";
+import { auth, fileUrl, keep, sweep } from "./drive.js";
+import { addMedia, asPlaylist, openMedia } from "./media.js";
+import { Cancelled, QUALITIES, ZOOM, canMake, fetchVideo, makeVideo, savedVideo } from "./studio.js";
 import { $, ago, closeSheet, esc, face, icon, mb, oops, sheet, store, time, toast, uid } from "./ui.js";
-import { attach, plain } from "./player.js";
+import { attach } from "./player.js";
 import * as youtube from "./youtube.js";
 
 const E = { pid: null, sel: null, at: 0, playing: false, hold: false, src: null };
 const J = { pid: null, ctrl: null, part: 0, step: "" }; // süren video işi
-const ready = new Map(); // proje -> {file, url, duration, chapters, stamp}
+const ready = new Map(); // bu cihazdaki video: proje -> {file, url, duration, chapters, stamp, at}; at Drive'daki kaydınkiyle aynıysa kaydedilmiştir
+const K = new Map(); // Drive'a kaydedilenler: proje -> {part, ctrl} ya da {error}
 const hue = (c) => hueOf(c?.streamer_id);
 const items = () => projectItems(E.pid);
 const clipOf = (i) => S.clips.get(i?.clip_id);
@@ -53,7 +55,9 @@ function draw(id) {
   part("eitems", its.length ? its.map((i, k) => row(i, k, its.length)).join("") + `<a class="btn wide" style="margin-top:12px" href="#/klipler">${icon("plus")} Klip ekle</a><button class="btn wide" style="margin-top:8px" data-a="addMedia">${icon("pic")} Kendi videonu veya görselini ekle</button><button class="btn wide" style="margin-top:4px;background:none" data-a="addLink">${icon("link")} Kick bağlantısıyla ekle</button>`
     : `<div class="empty"><b>Projede klip yok</b><p>Kliplerdeki artıya dokun, buraya sırayla dizilsinler.</p><a class="btn main" href="#/klipler">Klip seç</a><button class="btn" data-a="addMedia">Kendi videonu veya görselini ekle</button><button class="btn" data-a="addLink">Kick bağlantısıyla ekle</button></div>`);
   const r = ready.get(id), vids = vals("videos").filter((v) => v.project_id === id).sort((a, b) => b.at - a.at), P = { unlisted: "Liste dışı", private: "Gizli", public: "Herkese açık" };
-  part("edone", (r ? `<button class="pick" data-a="result"><span style="color:var(--main)">${icon("check")}</span><span style="flex:1"><b>Video hazır</b><br><span class="small dim num">${time(r.duration)}, ${mb(r.file.size)}${r.stamp !== stampOf(p) ? ". Sonradan değişiklik yapıldı" : ""}</span></span>${icon("right")}</button>` : "")
+  const kept = S.renders.get(id), other = kept && kept.at !== r?.at && !(K.get(id)?.part >= 0) ? kept : null;
+  part("edone", (r ? `<button class="pick" data-a="result"><span style="color:var(--main)">${icon("check")}</span><span style="flex:1"><b>Video hazır</b><br><span class="small dim num">${time(r.duration)}, ${mb(r.file.size)}. ${keptText(id)}${r.stamp !== stampOf(p) ? " Sonradan değişiklik yapıldı." : ""}</span></span>${icon("right")}</button>` : "")
+    + (other ? `<button class="pick" data-a="getRender"><span style="color:var(--main)">${icon("film")}</span><span style="flex:1;min-width:0"><b>${r ? "Drive'daki video" : "Video hazır"}</b><br><span class="small dim num">${esc(S.people.get(other.person_id)?.name || "Ekip")} hazırladı, ${ago(other.at)}. ${time(other.duration)}, ${mb(other.bytes)}${!r && other.stamp !== stampOf(p) ? ". Sonradan değişiklik yapıldı" : ""}</span></span>${icon("right")}</button>` : "")
     + vids.map((v) => `<a class="pick" style="color:inherit;text-decoration:none" href="https://youtu.be/${encodeURIComponent(v.yt_id)}" target="_blank" rel="noopener"><span style="color:var(--heart)">${icon("yt")}</span><span style="flex:1;min-width:0"><b class="cut" style="display:block">${esc(v.title)}</b><span class="small dim">${P[v.privacy] || ""} · ${esc(S.people.get(v.person_id)?.name)}, ${ago(v.at)}</span></span>${icon("link")}</a>`).join(""));
   const log = vals("activity").filter((a) => a.project_id === id).sort((a, b) => b.at - a.at).slice(0, 8);
   part("elog", log.length ? `<div class="dayhead"><h2>Son değişiklikler</h2></div>${log.map((a) => `<p class="small" style="padding:5px 0"><b>${esc(S.people.get(a.person_id)?.name)}</b> ${esc(a.text)} <span class="dim">${ago(a.at)}</span></p>`).join("")}` : "");
@@ -94,7 +98,7 @@ function show(k, { play = E.playing, at = null } = {}) {
     return render();
   }
   const go = () => { v.currentTime = at ?? i.start_s; v.volume = Math.min(1, i.volume); v.muted = i.volume === 0; if (play) v.play().catch(() => stop()); };
-  if (E.src !== c.playback) { E.src = c.playback; if (isMedia(c)) openMedia(c.playback).then((m) => { if (E.src !== c.playback) return; if (m.url) plain(v, m.url, fail); else attach(v, c.playback, fail, asPlaylist(m)); }).catch(fail); else attach(v, c.playback, fail); v.poster = c.thumb || ""; v.addEventListener("loadedmetadata", () => { if (E.src === c.playback) go(); }, { once: true }); } else go();
+  if (E.src !== c.playback) { E.src = c.playback; if (isMedia(c)) openMedia(c.playback).then((m) => { if (E.src !== c.playback) return; attach(v, c.playback, fail, { text: asPlaylist(m), auth: m.auth }); }).catch(fail); else attach(v, c.playback, fail); v.poster = c.thumb || ""; v.addEventListener("loadedmetadata", () => { if (E.src === c.playback) go(); }, { once: true }); } else go();
   render();
 }
 function stop() { E.playing = false; vid()?.pause(); const b = $("#eplay"); if (b) { b.innerHTML = icon("play"); b.setAttribute("aria-label", "Oynat"); } render(); }
@@ -179,13 +183,53 @@ function moveTo(id, k) {
 
 // ---- video hazırlama ----
 export function jobBar(here) {
-  if (!J.pid) return "";
+  if (!J.pid) {
+    const [pid, k] = [...K].find(([, k]) => k.part >= 0) || []; if (!k) return "";
+    return `<div class="dock" style="flex-wrap:wrap"><span style="flex:1;min-width:0"><b class="cut" style="display:block">${esc(S.projects.get(pid)?.name || "Video")} Drive'a kaydediliyor</b><span class="small num">%${Math.round(k.part * 100)}. Bitene kadar uygulama açık kalsın.</span></span><div class="prog" style="width:100%"><i style="--p:${k.part.toFixed(3)}"></i></div></div>`;
+  }
   const p = S.projects.get(J.pid);
   return `<div class="dock" style="flex-wrap:wrap"><span style="flex:1;min-width:0"><b class="cut" style="display:block">${esc(p?.name || "Video")} hazırlanıyor</b><span class="small num">%${Math.round(J.part * 100)}, ${esc(J.step)}. Bu ekranı açık tut.</span></span>${here === J.pid ? "" : `<a class="btn ghost" href="#/proje/${J.pid}">Aç</a>`}<button class="btn ghost" data-a="cancelJob">Durdur</button><div class="prog" style="width:100%"><i style="--p:${J.part.toFixed(3)}"></i></div></div>`;
 }
-addEventListener("beforeunload", (e) => { if (J.pid) e.preventDefault(); });
+addEventListener("beforeunload", (e) => { if (J.pid || [...K.values()].some((k) => k.part >= 0)) e.preventDefault(); });
+
+const keptText = (pid) => { const k = K.get(pid), r = ready.get(pid), d = S.renders.get(pid); return k?.part >= 0 ? `Drive'a kaydediliyor, %${Math.round(k.part * 100)}` : d && d.at === r?.at ? "Drive'a kaydedildi." : "Yalnızca bu cihazda duruyor."; };
+const meta4 = (r) => ({ duration: r.duration, stamp: r.stamp, chapters: r.chapters, at: r.at });
+// Hazır videoyu projenin Drive'daki videosu yapar; eskisi silinir.
+async function saveRender(pid) {
+  const r = ready.get(pid), p = S.projects.get(pid); if (!r || !p || K.get(pid)?.part >= 0) return;
+  const k = { part: 0, ctrl: new AbortController() }, show = () => { render(); const el = $("#kept"); if (el?.dataset.id === pid) el.innerHTML = keptBox(pid); };
+  K.set(pid, k); show();
+  const lock = await navigator.wakeLock?.request("screen").catch(() => null);
+  try {
+    const row = await keep({ project: pid, name: fileName(p), type: "video/mp4", size: r.file.size, signal: k.ctrl.signal, onSent: (n) => { k.part = Math.min(1, n / r.file.size); show(); } }, async (out) => {
+      for (let at = 0; at < r.file.size; at += 4 * 2 ** 20) await out.push(r.file.slice(at, at + 4 * 2 ** 20));
+      return { duration: r.duration, stamp: r.stamp, chapters: r.chapters };
+    });
+    S.renders.set(pid, row); r.at = row.at; store.set("video-" + pid, meta4(r)); K.delete(pid);
+  } catch (e) { if (k.ctrl.signal.aborted) K.delete(pid); else { K.set(pid, { error: e.message }); oops(e); } } finally { lock?.release?.().catch(() => {}); show(); }
+}
+function keptBox(pid) {
+  const k = K.get(pid), d = S.renders.get(pid), r = ready.get(pid);
+  if (k?.part >= 0) return `<p class="small" style="margin-bottom:6px"><b>Drive'a kaydediliyor, %${Math.round(k.part * 100)}</b><br><span class="dim">Bitene kadar uygulama açık kalsın. Bu arada videoyu kullanabilirsin.</span></p><div class="prog"><i style="--p:${k.part.toFixed(3)}"></i></div>`;
+  if (d && d.at === r?.at) return `<p class="small dim">Drive'a kaydedildi. Ekipteki herkes açıp indirebilir.</p>`;
+  return `<p class="small" style="margin-bottom:8px">${esc(k?.error || "Bu video yalnızca bu cihazda duruyor.")}</p><button class="btn wide" data-a="saveRender" data-id="${pid}">${icon("save")} Drive'a kaydet</button>`;
+}
+// Başka cihazda hazırlanan videoyu Drive'dan alıp bu cihazda açar.
+async function getRender(pid) {
+  const d = S.renders.get(pid); if (!d) return; if (J.pid === pid) return toast("Şu an bu projenin videosu hazırlanıyor.");
+  stop(); const ctrl = new AbortController();
+  sheet("Video açılıyor", `<p class="dim num">${time(d.duration)}, ${mb(d.bytes)}. Drive'dan bu cihaza indiriliyor.</p><div class="prog" id="getr"><i style="--p:0"></i></div>`);
+  const bar = $("#getr");
+  try {
+    const file = await fetchVideo(pid + ".mp4", fileUrl(d.file), await auth(), d.bytes, (x) => { if (bar.isConnected) bar.firstElementChild.style.setProperty("--p", x.toFixed(3)); else ctrl.abort(); }, ctrl.signal);
+    if (ready.get(pid)) URL.revokeObjectURL(ready.get(pid).url);
+    ready.set(pid, { file, url: URL.createObjectURL(file), ...meta4(d) }); store.set("video-" + pid, meta4(d)); render();
+    if (bar.isConnected) result(pid);
+  } catch (e) { if (!ctrl.signal.aborted) { oops(e); if (bar.isConnected) closeSheet(); } }
+}
 
 async function run(pid, quality) {
+  K.get(pid)?.ctrl?.abort(); K.delete(pid); // yenisi hazırlanıyor, eskisinin kaydı bırakılır
   const p = S.projects.get(pid), its = projectItems(pid), stamp = stampOf(p);
   await needClips(its.map((i) => i.clip_id));
   const own = new Map(await Promise.all([...new Set(its.map(clipOf))].filter(isMedia).map(async (c) => [c.id, { ...c, ...(await openMedia(c.playback)) }])));
@@ -197,7 +241,7 @@ async function run(pid, quality) {
     const meta = { duration: r.duration, stamp, chapters: r.chapters.map((c) => ({ at: c.at, title: c.clip.title, name: isMedia(c.clip) ? "" : streamerName(c.clip), slug: S.streamers.get(c.clip.streamer_id)?.slug })) };
     if (ready.get(pid)) URL.revokeObjectURL(ready.get(pid).url);
     ready.set(pid, { file: r.file, url: URL.createObjectURL(r.file), ...meta }); store.set("video-" + pid, meta);
-    J.pid = null; note(pid, "videoyu hazırladı"); result(pid);
+    J.pid = null; note(pid, "videoyu hazırladı"); saveRender(pid); result(pid);
   } catch (e) { if (e instanceof Cancelled) toast("Durduruldu"); else oops(e); } finally { J.pid = null; render(); }
 }
 
@@ -206,7 +250,7 @@ function result(pid) {
   const r = ready.get(pid), p = S.projects.get(pid); if (!r || !p) return;
   youtube.warmUp();
   const f = new File([r.file], fileName(p), { type: "video/mp4" }), share = navigator.canShare?.({ files: [f] });
-  sheet("Video hazır", `<video class="watch" src="${r.url}" controls playsinline style="${p.format === "9:16" ? "aspect-ratio:9/16;max-height:50dvh;width:auto;max-width:100%;margin:auto" : ""}"></video><p class="dim num">${time(r.duration)}, ${mb(r.file.size)}. Bu video yalnızca bu cihazda duruyor.</p>
+  sheet("Video hazır", `<video class="watch" src="${r.url}" controls playsinline style="${p.format === "9:16" ? "aspect-ratio:9/16;max-height:50dvh;width:auto;max-width:100%;margin:auto" : ""}"></video><p class="dim num">${time(r.duration)}, ${mb(r.file.size)}</p><div id="kept" data-id="${pid}">${keptBox(pid)}</div>
     <button class="btn main wide" data-a="ytSheet" data-id="${pid}">${icon("yt")} YouTube'a yükle</button>${share ? `<button class="btn wide" id="sharefile">${icon("share")} Paylaş</button>` : ""}<a class="btn wide" href="${r.url}" download="${esc(fileName(p))}">${icon("save")} Cihaza kaydet</a>`);
   if (share) $("#sharefile").onclick = () => navigator.share({ files: [f], title: p.name }).catch((e) => { if (e.name !== "AbortError") toast("Paylaşılamadı. Cihaza kaydedip oradan gönder."); });
 }
@@ -267,15 +311,16 @@ function cardSheet() {
 // ---- kendi medyan ----
 async function mediaSheet() {
   const pid = E.pid; stop();
-  sheet("Kendi medyanı ekle", `<label class="btn main wide" id="mpick">${icon("plus")} Video veya görsel seç<input type="file" id="mfile" accept="image/*,video/*" multiple class="ghostfile"></label><p class="small dim">Video istediğin uzunlukta olabilir. Uzun video çok yer kaplamasın diye biraz küçültülür. Eklediklerini ekip de görür ve kullanabilir.</p><div id="mjob"></div><div id="mlib" class="stack"></div>`);
+  sheet("Kendi medyanı ekle", `<label class="btn main wide" id="mpick">${icon("plus")} Video veya görsel seç<input type="file" id="mfile" accept="image/*,video/*" multiple class="ghostfile"></label><p class="small dim">Video istediğin uzunlukta olabilir. Uzun video çok yer kaplamasın diye biraz küçültülür. Eklediklerini ekip de görür ve kullanabilir.</p><div id="mroom"></div><div id="mjob"></div><div id="mlib" class="stack"></div>`);
   const input = $("#mfile"), job = $("#mjob"), lib = $("#mlib");
-  let used = 0;
+  let room = null;
+  const bar = () => { const el = $("#mroom"); if (el && room) el.innerHTML = room.on ? `<div class="row small dim"><span class="grow">Drive'daki ortak alan</span><span class="num">${mb(room.used)} / ${mb(room.cap)}</span></div><div class="prog"><i style="--p:${Math.min(1, room.used / room.cap).toFixed(3)}"></i></div>` : `<p class="note warn">Google Drive henüz bağlanmadı. Bağlanınca buradan medya ekleyebilirsin.</p>`; };
   const refresh = async () => {
+    backend.drive("status").then((d) => { room = d; bar(); }).catch(() => {});
     const rows = (await backend.list("clips", [["kind", "in", ["video", "image"]]])).sort((a, b) => b.created - a.created);
     rows.forEach((c) => S.clips.set(c.id, c));
-    used = rows.reduce((s, c) => s + (c.bytes || 0), 0);
     if (!lib.isConnected) return;
-    lib.innerHTML = rows.length ? `<div class="row"><h2 class="grow">Daha önce eklenenler</h2><span class="small dim num">${mb(used)} / 1 GB</span></div><div class="prog"><i style="--p:${Math.min(1, used / ROOM).toFixed(3)}"></i></div><div class="lib">${rows.map((c) => `<div><button data-use="${c.id}" aria-label="${esc(c.title)} ekle"><img src="${esc(c.thumb)}" alt=""><span class="tag">${c.kind === "image" ? "Görsel" : time(c.duration)}</span></button><div class="row"><span class="small cut grow">${esc(c.title)}</span><button class="ico" data-kill="${c.id}" aria-label="${esc(c.title)} sil">${icon("trash")}</button></div></div>`).join("")}</div>` : "";
+    lib.innerHTML = rows.length ? `<h2>Daha önce eklenenler</h2><div class="lib">${rows.map((c) => `<div><button data-use="${c.id}" aria-label="${esc(c.title)} ekle"><img src="${esc(c.thumb)}" alt=""><span class="tag">${c.kind === "image" ? "Görsel" : time(c.duration)}</span></button><div class="row"><span class="small cut grow">${esc(c.title)}</span><button class="ico" data-kill="${c.id}" aria-label="${esc(c.title)} sil">${icon("trash")}</button></div></div>`).join("")}</div>` : "";
   };
   refresh().catch(oops);
   input.onchange = async () => {
@@ -286,10 +331,7 @@ async function mediaSheet() {
       const at = files.length > 1 ? `${n + 1}/${files.length} ` : "";
       try {
         const word = at + "Hazırlanıp yükleniyor", id = "m-" + uid(); say(word, 0);
-        await refresh(); // başkasının az önce eklediği de sayılsın
-        const m = await addMedia(f, id, ROOM - used, (p) => say(`${word}, %${Math.round(p * 100)}`, p * 0.98));
-        const row = { id, streamer_id: null, title: f.name.replace(/\.[^.]+$/, "").slice(0, 80) || "Medya", creator: S.people.get(S.me)?.name || null, category: null, duration: m.duration, views: 0, created: Date.now(), mature: false, thumb: m.thumb, playback: m.playback, kind: m.kind, bytes: m.bytes, added_by: S.me };
-        try { await backend.insert("clips", row); } catch (e) { dropMedia(m.playback).catch(() => {}); throw e; }
+        const row = await addMedia(f, { id, title: f.name.replace(/\.[^.]+$/, "").slice(0, 80) || "Medya", creator: S.people.get(S.me)?.name || null }, (p) => say(`${word}, %${Math.round(p * 100)}`, p * 0.98));
         S.clips.set(id, row); ids.push(id);
       } catch (e) { oops(e); }
     }
@@ -302,7 +344,7 @@ async function mediaSheet() {
     if (k) {
       const c = S.clips.get(k.dataset.kill), its = [...S.items.values()].filter((i) => i.clip_id === c.id);
       confirmSheet("Medya silinsin mi?", `“${c.title}” herkes için silinir${its.length ? ` ve ${new Set(its.map((i) => i.project_id)).size} projeden çıkar` : ""}. Bu geri alınamaz.`, "Sil", async () => {
-        try { for (const i of its) await del("items", i.id); await backend.remove("clips", c.id); S.clips.delete(c.id); await dropMedia(c.playback); toast("Medya silindi"); } catch (err) { oops(err); }
+        try { for (const i of its) await del("items", i.id); await backend.remove("clips", c.id); S.clips.delete(c.id); sweep(); toast("Medya silindi"); } catch (err) { oops(err); }
       });
     }
   };
@@ -338,7 +380,7 @@ export const actions = {
     const p = S.projects.get(E.pid);
     sheet(p.name, `<button class="btn wide" id="pc">${icon("copy")} Projenin kopyasını çıkar</button><button class="btn bad wide" id="pd">${icon("trash")} Projeyi sil</button>`);
     $("#pc").onclick = async () => { const its = projectItems(p.id); await closeSheet(); const q = await newProject(p.name + " kopya"); if (!q) return; if (its.length) await backend.insert("items", its.map((i) => ({ ...i, id: uid(), project_id: q.id }))); patch("projects", q.id, { format: p.format, card: p.card, fade: p.fade, level: p.level }); location.hash = "#/proje/" + q.id; };
-    $("#pd").onclick = () => confirmSheet("Proje silinsin mi?", `“${p.name}” herkes için silinir. Bu geri alınamaz. Klipler ve favoriler durur.`, "Projeyi sil", () => { location.hash = "#/projeler"; del("projects", p.id); });
+    $("#pd").onclick = () => confirmSheet("Proje silinsin mi?", `“${p.name}” herkes için silinir. Drive'daki videosu ve yalnızca bu projede kullanılan kendi medyan da kalıcı olarak silinir. Bu geri alınamaz. Kick klipleri ve favoriler durur.`, "Projeyi sil", () => { location.hash = "#/projeler"; delProject(p.id); });
   },
   makeSheet: () => {
     const p = () => S.projects.get(E.pid); if (!items().length) return toast("Önce projeye klip ekle."); if (J.pid) return toast("Şu an bir video hazırlanıyor.");
@@ -346,10 +388,10 @@ export const actions = {
     let q = store.get("quality", matchMedia("(pointer: coarse)").matches ? "hizli" : "iyi");
     const go = () => { const x = p(); $("#mk").innerHTML = `<div><b>Biçim</b><div class="chips flow" style="margin-top:8px">${[["16:9", "Yatay video"], ["9:16", "Dikey (Shorts)"]].map(([v, n]) => `<button class="chip" data-f="${v}" aria-pressed="${x.format === v}">${n}</button>`).join("")}</div></div><div><b>Kalite</b><div class="chips flow" style="margin-top:8px">${Object.entries(QUALITIES).map(([k, v]) => `<button class="chip" data-q="${k}" aria-pressed="${q === k}">${v.name} <span class="n">${v.hint}</span></button>`).join("")}</div></div>
       <div>${[["level", "Klip seslerini dengele", "Kısık ve bağıran klipleri yakın seviyeye getirir."], ["fade", "Yumuşak geçiş", "Klipler arası kısa kararma."]].map(([k, n, h]) => `<label class="toggle"><span>${n}${h ? `<br><small class="dim">${h}</small>` : ""}</span><input type="checkbox" data-t="${k}" ${x[k] ? "checked" : ""}></label>`).join("")}</div>
-      <p class="small dim">${items().length} klip, ${time(total(items()))}. Yaklaşık ${mb((total(items()) * QUALITIES[q].bitrate) / 8)}. Video bu cihazda hazırlanır; bitene kadar ekranı açık tut.</p><button class="btn main wide" data-go>Hazırla</button>`; };
+      <p class="small dim">${items().length} klip, ${time(total(items()))}. Yaklaşık ${mb((total(items()) * QUALITIES[q].bitrate) / 8)}. Video bu cihazda hazırlanır, sonra kendiliğinden Drive'a kaydedilir. Bitene kadar ekranı açık tut.</p><button class="btn main wide" data-go>Hazırla</button>`; };
     sheet("Videoyu hazırla", `<div class="stack" id="mk"></div>`); go();
     $("#mk").onclick = async (e) => { const f = e.target.closest("[data-f]"), k = e.target.closest("[data-q]"); if (f) patch("projects", E.pid, { format: f.dataset.f }); else if (k) store.set("quality", (q = k.dataset.q)); else if (e.target.closest("[data-go]")) { await closeSheet(); return run(E.pid, q); } else return; go(); };
     $("#mk").onchange = (e) => { patch("projects", E.pid, { [e.target.dataset.t]: e.target.checked }); go(); };
   },
-  cancelJob: () => J.ctrl?.abort(), result: () => result(E.pid), ytSheet: (d) => ytSheet(d.id),
+  cancelJob: () => J.ctrl?.abort(), result: () => result(E.pid), getRender: () => getRender(E.pid), saveRender: (d) => saveRender(d.id), ytSheet: (d) => ytSheet(d.id),
 };

@@ -27,7 +27,7 @@ export const noon = (d) => Date.parse(d + "T09:00:00Z");
 export const dayName = (d) => DM.format(noon(d)), weekday = (d) => WD.format(noon(d)), shortDay = (d) => SH.format(noon(d)), clock = (ms) => HM.format(ms), dateShort = (ms) => SH.format(ms);
 export const time = (s, tenth) => { s = Math.max(0, s); if (!tenth) s = Math.round(s); const m = Math.floor(s / 60), r = s - m * 60; return m + ":" + (tenth ? r.toFixed(1).replace(".", ",") : String(r)).padStart(tenth ? 4 : 2, "0"); };
 export const count = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace(".", ",") + " Mn" : n >= 1e4 ? Math.round(n / 1e3) + " B" : n >= 1e3 ? (n / 1e3).toFixed(1).replace(".", ",") + " B" : String(n));
-export const mb = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1).replace(".", ",") + " GB" : Math.max(1, Math.round(b / 1e6)) + " MB");
+export const mb = (b) => (b >= 1e9 ? String(+(b / 1e9).toFixed(1)).replace(".", ",") + " GB" : (b ? Math.max(1, Math.round(b / 1e6)) : 0) + " MB");
 export function ago(ms) { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? "az önce" : m < 60 ? m + " dk önce" : m < 1440 ? Math.floor(m / 60) + " sa önce" : dateShort(ms); }
 export function left(ms) { const h = (ms - Date.now()) / 3600000; return h < 1 ? "1 saatten az kaldı" : h < 48 ? Math.round(h) + " saat kaldı" : Math.round(h / 24) + " gün kaldı"; }
 export const face = (p, on) => p ? `<span class="face ${on ? "on" : ""}" style="--c:${esc(p.color)}" title="${esc(p.name)}${on ? " (çevrimiçi)" : ""}">${esc(p.name[0].toLocaleUpperCase("tr"))}</span>` : "";

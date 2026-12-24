@@ -160,3 +160,5 @@ input[type=range].vol { width: 100%; height: 46px; accent-color: var(--main); }
 #toast { position: fixed; z-index: 60; left: 50%; bottom: calc(var(--nav) + var(--safe) + 92px); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 24px); }
 #toast > div { background: var(--bar); color: var(--on-bar); border-radius: 32px; padding: 8px 10px 8px 22px; min-height: 54px; display: flex; align-items: center; gap: 8px; font-weight: 700; box-shadow: 0 8px 26px rgb(51 7 26 / .35); animation: up .2s; } #toast > div > span { padding-right: 12px; } #toast button { min-height: 42px; padding: 0 16px; border-radius: 99px; font-weight: 800; background: var(--sun); color: var(--on-sun); flex: none; }
 .hops{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}.hops .chip{justify-content:center;padding:0 6px}
+.who { color: inherit; text-decoration: none; } .who .ring > b { color: #fff; font: 600 30px "Baloo 2", sans-serif; }
+.favday { margin: 10px 0 12px; } .favday b { font-size: clamp(28px, 8vw, 42px); } .favday .title { min-height: 54px; }

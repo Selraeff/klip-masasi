@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Klip Masası gizlilik</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700&family=Nunito:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="app.css">
+<style>.in{max-width:680px;margin:0 auto;padding:26px 20px 48px;display:grid;gap:22px}h2{font-size:23px;margin-bottom:6px}ul{padding-left:20px;display:grid;gap:6px}</style>
+</head>
+<body>
+<header class="hero"><h1>Gizlilik</h1></header>
+<div class="in">
+<p>Klip Masası, küçük bir ekibin Kick kliplerini toplayıp birlikte video hazırladığı kapalı bir uygulamadır. Yalnızca yöneticinin onayladığı kişiler kullanabilir.</p>
+<section><h2>Neler saklanır</h2><ul>
+<li>Kullanıcı adın ve şifrenin geri çözülemeyen özeti.</li>
+<li>Takip edilen yayıncılar, favori listeleri, projeler ve projeye eklediğin yazılar.</li>
+<li>Kliplerin bağlantısı, adı, süresi ve izlenme sayısı. Kliplerin kendisi kopyalanmaz.</li>
+<li>Yüklediğin video ve görseller ile hazırlanan videolar.</li></ul></section>
+<section><h2>Nerede saklanır</h2><p>Hesap, liste ve proje bilgileri Supabase'de durur. Hazır videolar ve yüklenen medya, yöneticinin Google Drive'ındaki "Klip Masası" klasöründe durur. Onaylı ekip üyeleri paylaşılan listeleri, projeleri ve bu dosyaları görebilir.</p></section>
+<section><h2>Google Drive izni</h2><p>Google Drive'ı yalnızca yönetici bağlar. İstenen izin (drive.file) uygulamanın sadece kendi oluşturduğu dosyaları görmesine, eklemesine ve silmesine yarar; Drive'daki diğer dosyalar görülmez. Bağlanan hesabın e-posta adresi yönetim panelinde gösterilir. Google'dan alınan bilgiler bu işler dışında kullanılmaz, satılmaz, reklamda kullanılmaz ve yapay zekâ eğitiminde kullanılmaz.</p></section>
+<section><h2>Silme ve izni kaldırma</h2><p>Bir proje silinince hazır videosu ve yalnızca o projede kullanılan medya Drive'dan da kalıcı olarak silinir. Hesabının silinmesini yöneticiden isteyebilirsin. Drive izni <a href="https://myaccount.google.com/connections">Google hesabı bağlantıları</a> sayfasından istendiği an kaldırılabilir.</p></section>
+<section><h2>Dışarıdan yüklenenler</h2><p>Sayfa; klipler için Kick'ten, yazı tipi için Google Fonts'tan, bazı kod parçaları için jsDelivr'den dosya yükler. Uygulamada reklam veya izleme aracı yoktur.</p></section>
+<p><a class="btn main" href="./">Uygulamaya dön</a></p>
+</div>
+</body>
+</html>
