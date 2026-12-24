@@ -8,7 +8,7 @@ import { addMedia } from "./media.js";
 import { dropOldVideos } from "./studio.js";
 
 const today = () => dayOf(Date.now());
-const V = { from: today(), to: today(), role: null, sts: new Set(), q: "", min: 0, len: "", cat: "", hideFav: false, hideUsed: false, hideMature: false, sort: store.get("sort", "views"), shown: 48, rows: [], busy: false, errors: {}, loadedFor: "", dc: false, rooms: new Set(), posts: [] };
+const V = { from: today(), to: today(), role: null, sts: new Set(), q: "", min: 0, len: "", cat: "", hideFav: false, hideUsed: false, hideMature: false, sort: store.get("sort", "views"), shown: 48, rows: [], rowsFor: "", posts: [], postsFor: "", busy: false, errors: {}, kick: false, rooms: new Set(), dcSts: store.get("dcs", []), dcFor: "" };
 const COLORS = ["#e8365a", "#e08600", "#b59a00", "#0b9a5b", "#0893a8", "#3b6cf6", "#9a4be0", "#6b7280"];
 const EMOJIS = ["❤️", "😂", "🔥", "🤯", "😱", "🥹", "💀", "🎮", "⚽", "🎤", "🏆", "⭐", "🍿", "👀", "🎬", "🫙"];
 const SORTS = [["views", "En çok izlenen"], ["new", "En yeni"], ["old", "En eski"], ["long", "En uzun"], ["short", "En kısa"]];
@@ -37,7 +37,7 @@ const views = {
   klipler: { html: () => `
       <header class="hero"><div class="day"><button class="ico" data-a="shift" data-n="-1" aria-label="Önceki gün">${icon("left")}</button><button class="title" data-a="dates" id="daytitle"></button><button class="ico" data-a="shift" data-n="1" aria-label="Sonraki gün" id="nextday">${icon("right")}</button></div>
       <div class="chips" id="quick"></div></header>
-      <div class="in"><div class="whos" id="who"></div><div class="searchbar"><input type="search" id="q" placeholder="Klip, yayıncı veya kategori ara" aria-label="Klip ara" value="${esc(V.q)}"><button class="ico" data-a="filters" aria-label="Filtreler">${icon("filter")}</button></div>
+      <div class="in"><div class="whos" id="who"></div><div class="searchbar"><input type="search" id="q" placeholder="Klip, yayıncı veya oda ara" aria-label="Klip ara" value="${esc(V.q)}"><button class="ico" data-a="filters" aria-label="Filtreler">${icon("filter")}</button></div>
       <div id="status" class="row small dim wrap" style="min-height:44px"></div><div id="grid"></div></div>`, draw: drawClips, enter: () => loadClips() },
   favoriler: { html: () => `<header class="hero title"><div><h1>Favoriler</h1></div><button class="btn" data-a="editList">${icon("plus")} Liste aç</button>${mascot()}</header><div class="in" id="lists"></div>`, draw: drawLists },
   liste: { html: () => `<div id="list"></div>`, draw: (id) => drawFavs("l:" + id) },
@@ -68,85 +68,107 @@ const live = (fn) => { refreshSheet = fn; fn(); }; // sheet() açıldıktan sonr
 const unlive = { closed: () => { refreshSheet = null; detach($("#sheet video")); } };
 
 // ---- klipler ----
-let loadNo = 0, syncing = false;
+let loadNo = 0, dcBusy = false;
 const roomList = () => vals("rooms").sort((a, b) => roomLabel(a.name).localeCompare(roomLabel(b.name), "tr"));
-async function loadClips(sync = true) {
-  for (const id of V.rooms) if (!S.rooms.has(id)) V.rooms.delete(id); // panelden kaldırılan oda
-  V.dc = V.rooms.size > 0;
-  if (V.dc) return loadPosts(sync);
-  const no = ++loadNo, sids = activeStreamers().map((s) => s.id), key = V.from + V.to + sids;
-  if (V.loadedFor !== key) V.rows = [];
-  if (!sids.length) { V.loadedFor = key; return render(); }
+const inRange = (field) => [[field, "gte", dayStart(V.from)], [field, "lt", dayStart(addDays(V.to, 1))]];
+// Takip edilenlerin Kick klipleri ile Discord odalarına atılanlar birlikte gelir.
+async function loadClips() {
+  const no = ++loadNo, fail = (e) => { if (no === loadNo) oops(e); };
+  V.busy = true; render();
+  await Promise.all([loadKick(no).catch(fail), loadPosts(no).catch(fail)]);
+  if (no === loadNo) { V.busy = false; render(); }
+}
+async function loadKick(no) {
+  const sids = activeStreamers().map((s) => s.id), key = V.from + V.to + sids;
+  if (V.rowsFor !== key) V.rows = [];
+  if (!sids.length) return;
   const read = async () => {
-    const rows = await backend.list("clips", [["streamer_id", "in", sids], ["created", "gte", dayStart(V.from)], ["created", "lt", dayStart(addDays(V.to, 1))]]);
+    const rows = await backend.list("clips", [["streamer_id", "in", sids], ...inRange("created")]);
     if (no !== loadNo) return false;
     rows.forEach((c) => S.clips.set(c.id, c));
-    V.rows = rows; V.loadedFor = key; render();
+    V.rows = rows; V.rowsFor = key; render();
     return true;
   };
-  try {
-    V.busy = true; render();
-    if (!(await read()) || !sync) return;
-    for (let more = true; more;) {
-      const r = await backend.kick("sync", { streamers: sids, first: V.from, last: V.to });
-      if (no !== loadNo) return;
-      V.errors = r.errors; more = r.more;
-      if (!(await read())) return;
-    }
-  } catch (e) { if (no === loadNo) oops(e); } finally { if (no === loadNo) { V.busy = false; render(); } }
+  if (!(await read())) return;
+  for (let more = true; more;) {
+    const r = await backend.kick("sync", { streamers: sids, first: V.from, last: V.to });
+    if (no !== loadNo) return;
+    V.errors.kick = r.errors; more = r.more;
+    if (!(await read())) return;
+  }
 }
-// Discord odalarına bu tarihlerde atılanlar.
-async function loadPosts(sync) {
-  const no = ++loadNo, ids = roomList().map((r) => r.id), key = "dc" + V.from + V.to + ids;
-  if (V.loadedFor !== key) V.posts = [];
+async function loadPosts(no) {
+  for (const id of V.rooms) if (!S.rooms.has(id)) V.rooms.delete(id); // panelden kaldırılan oda
+  const ids = roomList().map((r) => r.id), key = V.from + V.to + ids;
+  if (V.postsFor !== key) V.posts = [];
+  if (!ids.length) { V.dcSts = []; return; }
+  const who = (rows) => rows.map((p) => S.clips.get(p.clip_id)?.streamer_id).filter(Boolean);
+  // Üst sıradaki yayıncılar seçilen güne göre değişmesin diye son 30 günde odalara klibi atılan herkes baştan bilinir.
+  if (V.dcFor !== String(ids)) {
+    const rows = await backend.list("posts", [["room_id", "in", ids], ["kind", "eq", "clip"], ["at", "gte", dayStart(addDays(today(), -29))]]);
+    await needClips(rows.map((p) => p.clip_id));
+    if (no !== loadNo) return;
+    V.dcFor = String(ids); V.dcSts = [...new Set(who(rows))];
+  }
   const read = async () => {
-    const rows = await backend.list("posts", [["room_id", "in", ids], ["at", "gte", dayStart(V.from)], ["at", "lt", dayStart(addDays(V.to, 1))]]);
+    const rows = await backend.list("posts", [["room_id", "in", ids], ...inRange("at")]);
     await needClips(rows.map((p) => p.clip_id).filter(Boolean));
     if (no !== loadNo) return false;
-    V.posts = rows; V.loadedFor = key; render();
+    V.posts = rows; V.postsFor = key; V.dcSts = [...new Set([...V.dcSts, ...who(rows)])]; store.set("dcs", V.dcSts); render();
     return true;
   };
-  try {
-    V.busy = true; render();
-    if (!(await read()) || !sync) return;
-    for (let more = true; more;) {
-      const r = await backend.discord("sync", { first: V.from, last: V.to });
-      if (no !== loadNo) return;
-      V.errors = r.errors; more = r.more;
-      if (!(await read())) return;
-    }
-  } catch (e) { if (no === loadNo) oops(e); } finally { if (no === loadNo) { V.busy = false; render(); } }
+  if (!(await read())) return;
+  for (let more = true; more;) {
+    const r = await backend.discord("sync", { first: V.from, last: V.to });
+    if (no !== loadNo) return;
+    V.errors.dc = r.errors; more = r.more;
+    if (!(await read())) return;
+  }
 }
-const roomPosts = () => V.posts.filter((p) => S.rooms.has(p.room_id) && V.rooms.has(p.room_id));
+const roomPosts = () => (V.kick ? [] : V.posts.filter((p) => S.rooms.has(p.room_id) && (!V.rooms.size || V.rooms.has(p.room_id))));
 const roomName = (p) => "#" + roomLabel(S.rooms.get(p.room_id)?.name);
-const roomFace = (n) => { const e = roomEmoji(n); return e ? `<span style="font-size:30px;line-height:1">${e}</span>` : icon("chat"); };
-// Yuvarlağın altına sığsın diye bütün odalarda geçen sözcükler atılır: "haftalık-ahmet-en-iyi-anlar" -> "ahmet"
+// Kartın altına sığsın diye bütün odalarda geçen sözcükler atılır: "haftalık-ahmet-en-iyi-anlar" -> "ahmet"
 function roomShort(name) {
   const cut = (x) => roomLabel(x).split(/[-_・|\s]+/), others = roomList().filter((x) => x.name !== name).map((x) => cut(x.name));
   return cut(name).filter((w) => !others.some((o) => o.includes(w))).join(" ") || roomLabel(name);
 }
-// Klibin odası: Discord bölümünde bakılan oda, başka yerde ilk atıldığı oda.
-const clipRoom = (c) => { const p = V.dc && route().page === "klipler" ? clipPosts().get(c?.id) : null; return S.rooms.get(p?.room_id)?.name || c?.source?.slice(1) || null; };
-const oneRoom = () => V.rooms.size === 1;
+// Klibin odası: Klipler sayfasında bakılan oda, başka yerde ilk atıldığı oda.
+const clipRoom = (c) => { const p = route().page === "klipler" ? clipPosts().get(c?.id) : null; return S.rooms.get(p?.room_id)?.name || c?.source?.slice(1) || null; };
 // Aynı klip birkaç kez atıldıysa ilk atan görünür.
 const clipPosts = () => new Map(roomPosts().filter((p) => p.kind === "clip" && S.clips.has(p.clip_id)).sort((a, b) => b.at - a.at).map((p) => [p.clip_id, p]));
-const baseClips = () => (V.dc ? [...clipPosts().keys()].map((id) => S.clips.get(id)) : V.rows);
-const reload = () => { if (!document.hidden && S.ready && route().page === "klipler" && V.to >= today() && !V.busy) loadClips(); render(); };
-setInterval(() => { if (!V.dc) reload(); }, 250000);
-setInterval(() => { if (V.dc) reload(); else if (!document.hidden) render(); }, 60000);
+const baseClips = () => [...new Map([...(V.rooms.size ? [] : V.rows), ...[...clipPosts().keys()].map((id) => S.clips.get(id))].map((c) => [c.id, c])).values()];
+const watching = () => !document.hidden && S.ready && route().page === "klipler" && V.to >= today() && !V.busy;
+const reload = () => { if (watching()) loadClips(); render(); };
+setInterval(reload, 250000);
+// Discord'a yeni atılanlar dakikada bir sessizce gelir.
+setInterval(async () => {
+  if (!watching() || !S.rooms.size || dcBusy) { if (!document.hidden) render(); return; }
+  dcBusy = true;
+  try { await loadPosts(loadNo); } catch { /* bir dakika sonra yeniden denenir */ } finally { dcBusy = false; render(); }
+}, 60000);
 
-const low = (s) => (s || "").toLocaleLowerCase("tr");
+// Aramada büyük küçük harf, Türkçe harf ve tire farkı olmasın: "haftalik en iyi" = "haftalık-en-iyi"
+const plain = (s) => String(s || "").toLocaleLowerCase("tr").normalize("NFKD").replace(/\p{M}/gu, "").replace(/ı/g, "i").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/** text(x): aranacak yazılar, rooms(x): atıldığı odaların adları */
+function search(list, text, rooms) {
+  const q = plain(V.q); if (!q) return list;
+  // Tam bir oda adı yazıldıysa adı benzeyen öbür odalar karışmaz.
+  if (roomList().some((r) => plain(r.name) === q)) return list.filter((x) => rooms(x).some((n) => plain(n) === q) || plain(text(x)).includes(q));
+  const all = list.map((x) => [x, plain(`${text(x)} ${rooms(x).join(" ")}`)]), hit = all.filter(([, t]) => t.includes(q)), words = q.split(" ");
+  return (hit.length ? hit : all.filter(([, t]) => words.every((w) => t.includes(w)))).map(([x]) => x);
+}
 function filtered() {
-  const role = S.roles.get(V.role), [a, b] = V.len ? V.len.split("-").map(Number) : [0, 1e9], q = low(V.q.trim());
+  const role = S.roles.get(V.role), [a, b] = V.len ? V.len.split("-").map(Number) : [0, 1e9];
   const used = V.hideUsed ? new Set(vals("items").map((i) => i.clip_id)) : null;
-  const posted = V.dc ? clipPosts() : null, at = (c) => posted?.get(c.id)?.at ?? c.created;
-  const rows = baseClips().filter((c) => (V.sts.size ? V.sts.has(c.streamer_id) : !role || role.streamers.includes(c.streamer_id))
-    && c.views >= V.min && c.duration >= a && c.duration < b && (!V.cat || c.category === V.cat) && !(V.hideMature && c.mature) && !(used?.has(c.id)) && !(V.hideFav && clipFavs(c.id).length)
-    && (!q || low(`${c.title} ${streamerName(c)} ${c.category} ${c.creator} ${c.source || ""}`).includes(q)));
+  const posted = clipPosts(), at = (c) => posted.get(c.id)?.at ?? c.created, inRooms = new Map();
+  for (const p of roomPosts()) if (p.clip_id) inRooms.set(p.clip_id, [...(inRooms.get(p.clip_id) || []), S.rooms.get(p.room_id).name]);
+  const rows = search(baseClips().filter((c) => (V.sts.size ? V.sts.has(c.streamer_id) : !role || role.streamers.includes(c.streamer_id))
+    && c.views >= V.min && c.duration >= a && c.duration < b && (!V.cat || c.category === V.cat) && !(V.hideMature && c.mature) && !(used?.has(c.id)) && !(V.hideFav && clipFavs(c.id).length)),
+  (c) => `${c.title} ${streamerName(c)} ${c.category} ${c.creator} ${posted.get(c.id)?.author || ""}`, (c) => [...(inRooms.get(c.id) || []), ...(c.source ? [c.source.slice(1)] : [])]);
   const by = { views: (x, y) => y.views - x.views, new: (x, y) => at(y) - at(x), old: (x, y) => at(x) - at(y), long: (x, y) => y.duration - x.duration, short: (x, y) => x.duration - y.duration }[V.sort];
   return rows.sort((x, y) => by(x, y) || y.created - x.created);
 }
-const activeFilters = () => [V.min, V.len, V.cat, V.hideFav, V.hideUsed, V.hideMature].filter(Boolean).length;
+const activeFilters = () => [V.kick || V.rooms.size, V.min, V.len, V.cat, V.hideFav, V.hideUsed, V.hideMature].filter(Boolean).length;
 const seen = new Set(store.get("seen", []));
 const markSeen = (id) => { seen.delete(id); seen.add(id); store.set("seen", [...seen].slice(-1500)); };
 
@@ -164,29 +186,49 @@ export function card(c, ctx = "", top = "", post = null) {
 const weekStart = (d) => addDays(d, -((new Date(d + "T00:00:00Z").getUTCDay() + 6) % 7));
 const RANGES = () => { const t = today(), w = weekStart(t); return [["Bugün", t, t], ["Dün", addDays(t, -1), addDays(t, -1)], ["Bu hafta", w, t], ["Geçen hafta", addDays(w, -7), addDays(w, -1)], ["Son 30 gün", addDays(t, -29), t]]; };
 
+// Yuvarlaklar yeniden kurulmaz, yalnızca değişen yeri güncellenir; fotoğraflar titremez, sıra kaymaz.
+function strip(id, html) {
+  const el = document.getElementById(id), box = document.createElement("template"); box.innerHTML = html;
+  const had = new Map([...el.children].map((x) => [x.dataset.k, x])); let at = el.firstElementChild;
+  for (const fresh of [...box.content.children]) {
+    const old = had.get(fresh.dataset.k);
+    if (old) {
+      for (const a of ["class", "aria-pressed"]) if (old.getAttribute(a) !== fresh.getAttribute(a)) old.setAttribute(a, fresh.getAttribute(a));
+      const n = old.querySelector(".n"), m = fresh.querySelector(".n").textContent; if (n.textContent !== m) n.textContent = m;
+    }
+    if (old && old === at) at = at.nextElementSibling; else el.insertBefore(old || fresh, at);
+  }
+  while (at) { const next = at.nextElementSibling; at.remove(); at = next; }
+}
+const who = (k, attrs, on, n, ring, name, style = "") => `<button class="who ${n || k === "all" ? "" : "zero"}" data-k="${esc(k)}" data-a="who" ${attrs} aria-pressed="${on}"><span class="ring" ${style}>${ring}<span class="n">${n}</span></span><span class="cut">${esc(name)}</span></button>`;
+// Takip edilenler, ardından Discord odalarına klibi atılan diğer yayıncılar. Seçilen güne ya da odaya göre değişmez.
+const stripStreamers = () => [...activeStreamers(), ...V.dcSts.map((id) => S.streamers.get(id)).filter((s) => s && !s.active).sort((a, b) => a.name.localeCompare(b.name, "tr"))];
+
 function drawClips() {
   const t = today(), one = V.from === V.to, sts = activeStreamers();
   part("daytitle", one ? `<b>${dayName(V.from)}</b><span>${V.from === t ? "Bugün, " : V.from === addDays(t, -1) ? "Dün, " : ""}${weekday(V.from)}</span>` : `<b>${shortDay(V.from)} – ${shortDay(V.to)}</b><span>${(Date.parse(V.to) - Date.parse(V.from)) / 86400000 + 1} gün</span>`);
   $("#nextday").disabled = V.to >= t; $("#nextday").style.opacity = V.to >= t ? 0.3 : 1;
   part("quick", RANGES().map(([n, a, b]) => `<button class="chip" data-a="range" data-from="${a}" data-to="${b}" aria-pressed="${V.from === a && V.to === b}">${n}</button>`).join("") + `<button class="chip" data-a="dates">Tarih seç</button>`);
   const base = baseClips(), n = {}; base.forEach((c) => (n[c.streamer_id] = (n[c.streamer_id] || 0) + 1));
-  const shown = V.dc ? [...new Set(base.map((c) => c.streamer_id))].map((x) => S.streamers.get(x)).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name, "tr")) : sts;
-  const inRoom = {}; if (V.dc) for (const x of new Map(V.posts.filter((p) => p.kind !== "clip" || S.clips.has(p.clip_id)).map((p) => [p.room_id + (p.clip_id || p.id), p])).values()) inRoom[x.room_id] = (inRoom[x.room_id] || 0) + 1;
-  part("who", sts.length || S.rooms.size ? `<button class="who" data-a="who" aria-pressed="${!V.role && !V.sts.size && !V.dc}"><span class="ring">${icon("team")}${V.dc ? "" : `<span class="n">${V.rows.length}</span>`}</span><span class="cut">Herkes</span></button>`
-    + roomList().map((r) => `<button class="who" data-a="room" data-id="${r.id}" aria-label="${esc(roomLabel(r.name))} odası" aria-pressed="${V.rooms.has(r.id)}"><span class="ring dc">${roomFace(r.name)}${inRoom[r.id] ? `<span class="n">${inRoom[r.id]}</span>` : ""}</span><span class="cut">${esc(roomShort(r.name))}</span></button>`).join("")
-    + vals("roles").sort((a, b) => a.created - b.created).map((r) => { const k = r.streamers.reduce((s, x) => s + (n[x] || 0), 0); return `<button class="who ${k ? "" : "zero"}" data-a="who" data-role="${r.id}" aria-pressed="${V.role === r.id && !V.sts.size}"><span class="ring" style="--c:${esc(r.color)}"><span class="duo">${r.streamers.slice(0, 2).map((x) => `<img src="${esc(S.streamers.get(x)?.avatar)}" alt="">`).join("")}</span><span class="n">${k}</span></span><span class="cut">${esc(r.name)}</span></button>`; }).join("")
-    + shown.map((s) => `<button class="who ${n[s.id] ? "" : "zero"}" data-a="who" data-st="${s.id}" aria-pressed="${V.sts.has(s.id)}"><span class="ring"><img src="${esc(s.avatar)}" alt=""><span class="n">${n[s.id] || 0}</span></span><span class="cut">${esc(s.name)}</span></button>`).join("") : "");
-  const rows = filtered(), af = activeFilters(), errs = Object.entries(V.errors).filter(([id]) => !V.dc || V.rooms.has(id)), posted = V.dc ? clipPosts() : null, ql = low(V.q.trim());
-  const extra = V.dc ? roomPosts().filter((p) => p.kind !== "clip" && (!ql || low(`${p.title} ${p.author}`).includes(ql))).sort((a, b) => b.at - a.at) : [];
-  part("status", !sts.length && !V.dc ? "" : `${V.busy ? `<i class="busy"></i> ${V.dc ? "Discord" : "Kick"}'${V.dc ? "dan" : "ten"} toplanıyor` : `<span class="num">${rows.length} klip${extra.length ? `, ${extra.length} diğer video` : ""}</span>`}<span style="flex:1"></span><button data-a="filters" style="min-height:44px;font-weight:800;font-size:15px;color:var(--main)">${SORTS.find((s) => s[0] === V.sort)[1]}${af ? `, ${af} filtre` : ""}</button>`
-    + (errs.length ? `<p class="note warn" style="width:100%">${esc(errs.map(([id]) => (V.dc ? "#" + roomLabel(S.rooms.get(id)?.name || id) : S.streamers.get(+id)?.name || id)).join(", "))}: ${esc(errs[0][1])}</p>` : ""));
+  const any = sts.length || S.rooms.size, faces = stripStreamers();
+  strip("who", !any ? "" : who("all", "", !V.role && !V.sts.size, base.length, icon("team"), "Herkes")
+    + vals("roles").sort((a, b) => a.created - b.created).map((r) => who(`r${r.id}|${r.name}|${r.color}|${r.streamers}`, `data-role="${r.id}"`, V.role === r.id && !V.sts.size, r.streamers.reduce((x, y) => x + (n[y] || 0), 0), `<span class="duo">${r.streamers.slice(0, 2).map((x) => `<img src="${esc(S.streamers.get(x)?.avatar)}" alt="">`).join("")}</span>`, r.name, `style="--c:${esc(r.color)}"`)).join("")
+    + faces.map((s) => who(`s${s.id}|${s.name}|${s.avatar}`, `data-st="${s.id}"`, V.sts.has(s.id), n[s.id] || 0, `<b>${esc([...s.name][0].toLocaleUpperCase("tr"))}</b>${s.avatar ? `<img src="${esc(s.avatar)}" alt="">` : ""}`, s.name)).join(""));
+  const rows = filtered(), af = activeFilters(), posted = clipPosts(), errs = [...(V.rooms.size ? [] : Object.entries(V.errors.kick || {}).map(([id, e]) => [S.streamers.get(+id)?.name || id, e])),
+    ...(V.kick ? [] : Object.entries(V.errors.dc || {}).filter(([id]) => S.rooms.has(id) && (!V.rooms.size || V.rooms.has(id))).map(([id, e]) => ["#" + roomLabel(S.rooms.get(id).name), e]))];
+  // Süresi ve yayıncısı bilinmeyen videolar, bunlara göre süzülürken gösterilmez.
+  const extra = V.sts.size || V.role || V.cat || V.min || V.len ? [] : search(roomPosts().filter((p) => p.kind !== "clip"), (p) => `${p.title} ${p.author}`, (p) => [S.rooms.get(p.room_id).name]).sort((a, b) => b.at - a.at);
+  part("status", !any ? "" : `${V.busy ? `<i class="busy"></i> Yeni klipler toplanıyor` : `<span class="num">${rows.length} klip${extra.length ? `, ${extra.length} diğer video` : ""}</span>`}<span style="flex:1"></span><button data-a="filters" style="min-height:44px;font-weight:800;font-size:15px;color:var(--main)">${SORTS.find((s) => s[0] === V.sort)[1]}${af ? `, ${af} filtre` : ""}</button>`
+    + (errs.length ? `<p class="note warn" style="width:100%">${esc(errs.map((e) => e[0]).join(", "))}: ${esc(errs[0][1])}</p>` : ""));
+  const m30 = addDays(t, -29), back = `<button class="btn" data-a="range" data-from="${addDays(V.from, -1)}" data-to="${addDays(V.from, -1)}">Bir önceki güne bak</button>`;
   let html;
-  if (V.dc) html = `${rows.length ? `<div class="grid">${rows.slice(0, V.shown).map((c) => card(c, "", "", posted.get(c.id))).join("")}</div>${rows.length > V.shown ? `<button class="btn wide" style="margin-top:16px" data-a="more">Daha fazla göster (${rows.length - V.shown})</button>` : ""}`
-      : extra.length ? "" : V.busy ? `<div class="empty"><p>Discord'a atılanlar geliyor…</p></div>` : base.length ? `<div class="empty"><b>Bu filtrelere uyan klip yok</b><button class="btn" data-a="clearFilters">Filtreleri temizle</button></div>` : `<div class="empty">${mascot()}<b>${one && V.from === t ? `Bugün ${oneRoom() ? "bu odaya" : "bu odalara"} klip atılmamış` : `Bu tarihte ${oneRoom() ? "bu odaya" : "bu odalara"} klip atılmamış`}</b><button class="btn" data-a="range" data-from="${addDays(V.from, -1)}" data-to="${addDays(V.from, -1)}">Bir önceki güne bak</button></div>`}
+  if (!any) html = `<div class="empty">${mascot()}<b>Önce takip edeceğin yayıncıları ekle</b><p>Eklediğin her yayıncının klipleri gün gün buraya düşer.</p><button class="btn main" data-a="findStreamer">${icon("plus")} Yayıncı ekle</button></div>`;
+  else if (rows.length || extra.length) html = `${rows.length ? `<div class="grid">${rows.slice(0, V.shown).map((c, i) => card(c, "", !i && V.sort === "views" && rows.length > 3 ? (one ? "Günün zirvesi" : "Zirvedeki klip") : "", posted.get(c.id))).join("")}</div>${rows.length > V.shown ? `<button class="btn wide" style="margin-top:16px" data-a="more">Daha fazla göster (${rows.length - V.shown})</button>` : ""}` : ""}
     ${extra.length ? `<div class="dayhead"><h2>Diğer videolar</h2></div><div class="grid">${extra.map(postCard).join("")}</div>` : ""}`;
-  else if (!sts.length) html = `<div class="empty">${mascot()}<b>Önce takip edeceğin yayıncıları ekle</b><p>Eklediğin her yayıncının klipleri gün gün buraya düşer.</p><button class="btn main" data-a="findStreamer">${icon("plus")} Yayıncı ekle</button></div>`;
-  else if (!rows.length) html = V.busy ? `<div class="empty"><p>Klipler geliyor…</p></div>` : V.rows.length ? `<div class="empty"><b>Bu filtrelere uyan klip yok</b><button class="btn" data-a="clearFilters">Filtreleri temizle</button></div>` : `<div class="empty">${mascot()}<b>${one && V.from === t ? "Bugün henüz klip yok" : "Bu tarihte klip yok"}</b><button class="btn" data-a="range" data-from="${addDays(V.from, -1)}" data-to="${addDays(V.from, -1)}">Bir önceki güne bak</button></div>`;
-  else html = `<div class="grid">${rows.slice(0, V.shown).map((c, i) => card(c, "", !i && V.sort === "views" && rows.length > 3 ? (one ? "Günün zirvesi" : "Zirvedeki klip") : "")).join("")}</div>${rows.length > V.shown ? `<button class="btn wide" style="margin-top:16px" data-a="more">Daha fazla göster (${rows.length - V.shown})</button>` : ""}`;
+  else if (V.busy) html = `<div class="empty"><p>Klipler geliyor…</p></div>`;
+  else if (V.q.trim()) html = `<div class="empty"><b>Bu tarihte “${esc(V.q.trim())}” için klip yok</b>${V.from > m30 ? `<button class="btn main" data-a="range" data-from="${m30}" data-to="${t}">Son 30 günde ara</button>` : ""}<button class="btn" data-a="clearFilters">Aramayı temizle</button></div>`;
+  else if (base.length && (af || V.role)) html = `<div class="empty"><b>Bu filtrelere uyan klip yok</b><button class="btn" data-a="clearFilters">Filtreleri temizle</button></div>`;
+  else html = `<div class="empty">${mascot()}<b>${V.sts.size ? "Seçtiğin yayıncının bu tarihte klibi yok" : V.rooms.size ? "Bu tarihte seçtiğin odaya klip atılmamış" : one && V.from === t ? "Bugün henüz klip yok" : "Bu tarihte klip yok"}</b>${back}</div>`;
   part("grid", html);
 }
 
@@ -395,7 +437,7 @@ export function confirmSheet(title, text, yes, fn) {
 function filters() {
   const cats = () => [...new Set(baseClips().map((c) => c.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "tr"));
   const seg = (k, list, cur) => `<div class="chips flow">${list.map(([v, n]) => `<button class="chip" data-k="${k}" data-v="${v}" aria-pressed="${String(v) === String(cur)}">${n}</button>`).join("")}</div>`;
-  const draw = () => { $("#ff").innerHTML = `${S.rooms.size ? `<div><b>Nereden?</b><div style="height:8px"></div><div class="chips flow"><button class="chip" data-room="" aria-pressed="${!V.dc}">Kick klipleri</button>${roomList().map((r) => `<button class="chip" data-room="${r.id}" aria-pressed="${V.rooms.has(r.id)}">#${esc(roomLabel(r.name))}</button>`).join("")}${S.rooms.size > 1 ? `<button class="chip" data-room="*" aria-pressed="${V.rooms.size === S.rooms.size}">Bütün odalar</button>` : ""}</div></div>` : ""}<div><b>Sıralama</b><div style="height:8px"></div>${seg("sort", SORTS, V.sort)}</div><div><b>En az izlenme</b><div style="height:8px"></div>${seg("min", MINS.map((m) => [m, m ? count(m) + "+" : "Hepsi"]), V.min)}</div><div><b>Klip süresi</b><div style="height:8px"></div>${seg("len", LENS, V.len)}</div>
+  const draw = () => { $("#ff").innerHTML = `${S.rooms.size ? `<div><b>Nereden?</b><div style="height:8px"></div><div class="chips flow">${[["", "Hepsi", !V.kick && !V.rooms.size], ["kick", "Kick klipleri", V.kick], ...(S.rooms.size > 1 ? [["*", "Bütün odalar", V.rooms.size === S.rooms.size]] : []), ...roomList().map((r) => [r.id, "#" + roomLabel(r.name), V.rooms.has(r.id)])].map(([id, name, on]) => `<button class="chip" data-room="${id}" aria-pressed="${on}">${esc(name)}</button>`).join("")}</div></div>` : ""}<div><b>Sıralama</b><div style="height:8px"></div>${seg("sort", SORTS, V.sort)}</div><div><b>En az izlenme</b><div style="height:8px"></div>${seg("min", MINS.map((m) => [m, m ? count(m) + "+" : "Hepsi"]), V.min)}</div><div><b>Klip süresi</b><div style="height:8px"></div>${seg("len", LENS, V.len)}</div>
     <label class="f">Kategori<select id="fcat"><option value="">Hepsi</option>${cats().map((c) => `<option ${c === V.cat ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
     <div>${[["hideUsed", "Projeye eklenenleri gizle"], ["hideFav", "Favorileri gizle"], ["hideMature", "18+ etiketlileri gizle"]].map(([k, n]) => `<label class="toggle"><span>${n}</span><input type="checkbox" data-t="${k}" ${V[k] ? "checked" : ""}></label>`).join("")}</div>
     <div class="two"><button class="btn" data-clear>Temizle</button><button class="btn main" data-close>${filtered().length} klibi göster</button></div>`; };
@@ -403,13 +445,13 @@ function filters() {
   $("#ff").onclick = (e) => { const b = e.target.closest("[data-k]"), o = e.target.closest("[data-room]"); if (o) pickRoom(o.dataset.room); else if (b) { V[b.dataset.k] = b.dataset.k === "min" ? +b.dataset.v : b.dataset.v; if (b.dataset.k === "sort") store.set("sort", V.sort); } else if (e.target.closest("[data-clear]")) clearFilters(); else return; V.shown = 48; draw(); render(); };
   $("#ff").onchange = (e) => { if (e.target.id === "fcat") V.cat = e.target.value; else V[e.target.dataset.t] = e.target.checked; draw(); render(); };
 }
-// Her Discord odası ayrı bir kaynaktır, birkaçı birlikte seçilebilir. Hiçbiri seçili değilse Kick klipleri görünür.
-function setRooms(ids) {
-  const dc = ids.length > 0; V.rooms = new Set(ids); V.shown = 48;
-  if (V.dc !== dc) { Object.assign(V, { dc, role: null, cat: "", errors: {} }); V.sts.clear(); loadClips(); } else render();
+// Kaynak: "" hepsi, "kick" yalnızca takip edilenler, "*" bütün odalar, oda kimliği o oda (birkaçı birlikte seçilebilir).
+function pickRoom(id) {
+  const had = V.rooms.size === S.rooms.size;
+  V.kick = id === "kick"; V.shown = 48;
+  if (!id || V.kick) V.rooms.clear(); else if (id === "*") V.rooms = new Set(had ? [] : S.rooms.keys()); else V.rooms.has(id) ? V.rooms.delete(id) : V.rooms.add(id);
 }
-const pickRoom = (id) => setRooms(!id ? [] : id === "*" ? (V.rooms.size === S.rooms.size ? [] : [...S.rooms.keys()]) : V.rooms.has(id) ? [...V.rooms].filter((x) => x !== id) : [...V.rooms, id]);
-const clearFilters = () => Object.assign(V, { min: 0, len: "", cat: "", hideFav: false, hideUsed: false, hideMature: false });
+const clearFilters = () => Object.assign(V, { kick: false, rooms: new Set(), role: null, min: 0, len: "", cat: "", hideFav: false, hideUsed: false, hideMature: false });
 
 function setRange(a, b) { if (a > b) [a, b] = [b, a]; Object.assign(V, { from: a, to: b > today() ? today() : b, shown: 48, errors: {} }); loadClips(); }
 function dates(from, to, yes, go, most = 0) {
@@ -438,9 +480,8 @@ function ytSetup() {
 const actions = {
   shift: (d) => { const n = (Date.parse(V.to) - Date.parse(V.from)) / 86400000 + 1; const b = addDays(V.to, n * d.n); setRange(addDays(b > today() ? today() : b, 1 - n), b); },
   range: (d) => setRange(d.from, d.to), dates: () => dates(V.from, V.to, "Klipleri getir", setRange, 61), filters, clearFilters: () => { clearFilters(); V.q = ""; $("#q").value = ""; render(); },
-  who: (d) => { if (!d.role && !d.st) setRooms([]); if (d.role) { V.sts.clear(); V.role = V.role === d.role ? null : d.role; } else if (d.st) { const s = +d.st; V.sts.has(s) ? V.sts.delete(s) : V.sts.add(s); } else { V.sts.clear(); V.role = null; } V.shown = 48; render(); },
-  more: () => { V.shown += 48; render(); }, post: (d) => openPost(d.id), postToProject: (d) => postToProject(d.id), dcOpen: () => { setRooms([...S.rooms.keys()]); location.hash = "#/klipler"; },
-  room: (d) => pickRoom(d.id),
+  who: (d) => { if (d.role) { V.sts.clear(); V.role = V.role === d.role ? null : d.role; } else if (d.st) { const s = +d.st; V.sts.has(s) ? V.sts.delete(s) : V.sts.add(s); } else { V.sts.clear(); V.role = null; pickRoom(""); } V.shown = 48; render(); },
+  more: () => { V.shown += 48; render(); }, post: (d) => openPost(d.id), postToProject: (d) => postToProject(d.id), dcOpen: () => { V.kick = false; V.rooms = new Set(S.rooms.keys()); location.hash = "#/klipler"; },
   watch: (d) => { W = { ids: (d.ctx ? favShown(d.ctx) : filtered()).map((c) => c.id) }; W.i = Math.max(0, W.ids.indexOf(d.id)); watch(); },
   favRange: (d) => { Object.assign(F, { from: d.from, to: d.to }); render(); }, favWho: (d) => { F.st = +d.st || null; render(); },
   favDates: () => dates(F.from || today(), F.to || today(), "Favorileri göster", (a, b) => { Object.assign(F, { from: a, to: b }); render(); }),
