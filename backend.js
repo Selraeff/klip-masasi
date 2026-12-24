@@ -73,6 +73,7 @@ async function supabaseBackend() {
     return data.data;
   };
   let channel = null, me = null, project = null;
+  sb.auth.onAuthStateChange((e) => { if (e === "SIGNED_OUT" && me) setTimeout(() => location.reload()); }); // başka sekmede çıkılırsa burası da giriş ekranına döner
   return {
     async session() {
       if (!(await sb.auth.getSession()).data.session) return { me: null, state: null };

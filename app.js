@@ -402,8 +402,17 @@ function enterScreen(joining = false) {
 function waitScreen(s) {
   const blocked = s.state === "blocked";
   enterFrame(`<div class="in stack" style="text-align:center;max-width:420px;margin:0 auto;padding-top:34px;align-content:start;gap:12px"><h2>${blocked ? "Üyeliğin kapatılmış" : `Üyeliğin onay bekliyor`}</h2><p class="dim">${blocked ? "Yeniden girmek için yöneticiyle konuş." : `${esc(s.name)}, yönetici onayladığı an burası kendiliğinden açılır.`}</p><button class="btn" style="justify-self:center;margin-top:10px" id="other">Başka hesapla gir</button></div>`);
-  $("#other").onclick = async () => { clearInterval(t); await backend.signOut(); enterScreen(); };
-  const t = setInterval(async () => { if (document.hidden) return; try { const n = await backend.session(); if (n.state !== s.state) { clearInterval(t); await start(); } } catch { /* yeniden denenecek */ } }, 5000);
+  const stop = () => { clearInterval(t); removeEventListener("focus", check); document.removeEventListener("visibilitychange", check); };
+  $("#other").onclick = async () => { stop(); busy = true; await backend.signOut(); enterScreen(); };
+  let busy = false;
+  async function check() {
+    if (busy || document.hidden) return;
+    busy = true;
+    try { const n = await backend.session(); if (n.state !== s.state) { stop(); return await start(); } } catch { /* yeniden denenecek */ }
+    busy = false;
+  }
+  const t = setInterval(check, 5000);
+  addEventListener("focus", check); document.addEventListener("visibilitychange", check); // panelden dönünce beklemeden bak
 }
 async function start() {
   const s = await backend.session();
