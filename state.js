@@ -1,0 +1,150 @@
+// Uygulamanın bellekteki hali, sunucuyla eşitleme ve ortak işlemler.
+import { backend, TABLES } from "./backend.js";
+import { oops, store, uid } from "./ui.js";
+
+export const S = { me: null, clips: new Map(), presence: {}, ready: false };
+for (const t of TABLES) S[t] = new Map();
+
+let paint = () => {}, queued = false;
+export const setPaint = (fn) => (paint = fn);
+export const render = () => { if (!queued) { queued = true; queueMicrotask(() => { queued = false; paint(); }); } };
+
+const CHILD = { lists: [["favs", "list_id"]], projects: [["items", "project_id"], ["activity", "project_id"], ["videos", "project_id"]] };
+const hot = new Map(); // az önce burada değişen alanlar; sunucudan dönen eski yankı üstüne yazmasın
+
+function dropLocal(table, id) {
+  for (const [child, fk] of CHILD[table] || []) for (const r of [...S[child].values()]) if (r[fk] === id) S[child].delete(r.id);
+  S[table].delete(id);
+}
+
+const wanted = new Set();
+let fetching = null;
+export function needClips(ids) {
+  for (const id of ids) if (!S.clips.has(id)) wanted.add(id);
+  if (!wanted.size) return fetching || Promise.resolve();
+  return (fetching ||= (async () => {
+    try {
+      while (wanted.size) {
+        const part = [...wanted].slice(0, 100);
+        part.forEach((id) => wanted.delete(id));
+        for (const c of await backend.list("clips", [["id", "in", part]])) S.clips.set(c.id, c);
+      }
+    } finally { fetching = null; }
+    render();
+  })());
+}
+
+export async function loadAll() {
+  const all = await Promise.all(TABLES.map((t) => backend.list(t, t === "activity" ? [["at", "gte", Date.now() - 14 * 86400000]] : [])));
+  TABLES.forEach((t, i) => (S[t] = new Map(all[i].map((r) => [r.id, r]))));
+  await needClips([...S.favs.values(), ...S.items.values()].map((r) => r.clip_id));
+  S.ready = true;
+  render();
+}
+
+function onChange({ table, type, row }) {
+  if (!S[table] || !TABLES.includes(table)) return;
+  if (type === "DELETE") dropLocal(table, row.id);
+  else {
+    const h = hot.get(table + row.id);
+    if (h && h.until > Date.now()) {
+      const clash = Object.keys(h.patch).some((k) => row[k] !== h.patch[k]);
+      row = { ...row, ...h.patch };
+      if (clash) { clearTimeout(h.t); h.t = setTimeout(() => refetch(table, row.id), 1800); } // son sözü sunucu söylesin
+    }
+    S[table].set(row.id, row);
+    if (row.clip_id) needClips([row.clip_id]).catch(oops);
+  }
+  render();
+}
+async function refetch(table, id) {
+  hot.delete(table + id);
+  try { const [r] = await backend.list(table, [["id", "eq", id]]); if (r) S[table].set(id, r); else dropLocal(table, id); render(); } catch { /* bağlantı dönünce hepsi yenilenir */ }
+}
+
+export async function connect() {
+  await loadAll();
+  await backend.live(onChange, () => loadAll().catch(oops), (p) => { if (JSON.stringify(p) !== JSON.stringify(S.presence)) { S.presence = p; render(); } });
+}
+
+// Önce ekranda göster, sonra kaydet; olmazsa geri al.
+export async function add(table, row) {
+  S[table].set(row.id, row); render();
+  try { await backend.upsert(table, row); return true; } catch (e) { S[table].delete(row.id); render(); oops(e); return false; }
+}
+const timers = new Map();
+export function patch(table, id, p, delay = 0) {
+  const old = S[table].get(id);
+  if (!old) return Promise.resolve();
+  S[table].set(id, { ...old, ...p });
+  const key = table + id, h = hot.get(key), t = timers.get(key) || { patch: {} };
+  hot.set(key, { patch: { ...(h?.until > Date.now() ? h.patch : {}), ...p }, until: Date.now() + delay + 1500 });
+  Object.assign(t.patch, p);
+  clearTimeout(t.id);
+  timers.set(key, t);
+  render();
+  return new Promise((done) => {
+    t.id = setTimeout(async () => {
+      timers.delete(key);
+      try { await backend.update(table, id, t.patch); } catch (e) { oops(e); refetch(table, id); }
+      done();
+    }, delay);
+  });
+}
+export async function del(table, id) {
+  const old = S[table].get(id);
+  dropLocal(table, id); render();
+  try { await backend.remove(table, id); } catch (e) { if (old) S[table].set(id, old); render(); oops(e); }
+}
+
+// ---- seçiciler ----
+export const vals = (t) => [...S[t].values()];
+export const meP = () => S.people.get(S.me);
+export const isOn = (pid) => pid in S.presence;
+export const streamer = (c) => S.streamers.get(c?.streamer_id);
+export const isMedia = (c) => !!c?.kind && c.kind !== "kick"; // kullanıcının kendi videosu veya görseli
+export const streamerName = (c) => (isMedia(c) ? `${c.kind === "image" ? "Görsel" : "Video"}, ${S.people.get(c.added_by)?.name || c.creator || "ekip"}` : streamer(c)?.name || "Yayıncı");
+export const activeStreamers = () => vals("streamers").filter((s) => s.active).sort((a, b) => a.name.localeCompare(b.name, "tr"));
+export const liveFav = (f) => !f.expires || f.expires > Date.now();
+export const listFavs = (id) => vals("favs").filter((f) => f.list_id === id && liveFav(f) && S.clips.has(f.clip_id));
+export const clipFavs = (cid) => vals("favs").filter((f) => f.clip_id === cid && liveFav(f));
+export const projectItems = (pid) => vals("items").filter((i) => i.project_id === pid).sort((a, b) => a.pos - b.pos || (a.id < b.id ? -1 : 1));
+export const span = (i) => i.end_s - i.start_s;
+export const total = (items) => items.reduce((s, i) => s + span(i), 0);
+export const projects = () => vals("projects").sort((a, b) => b.updated - a.updated);
+export const target = () => S.projects.get(store.get("target"));
+export const setTarget = (id) => { store.set("target", id); render(); };
+
+// ---- ortak işlemler ----
+export function note(pid, text) {
+  backend.upsert("activity", { id: uid(), project_id: pid, person_id: S.me, text, at: Date.now() }).catch(() => {});
+  patch("projects", pid, { updated: Date.now() });
+}
+export async function newProject(name, clipIds = []) {
+  const now = Date.now(), p = { id: uid(), name: name.trim().slice(0, 80) || "Yeni proje", owner: S.me, created: now, updated: now, format: "16:9", card: null, fade: false, level: true };
+  if (!(await add("projects", p))) return null;
+  setTarget(p.id);
+  if (clipIds.length) await addClips(p.id, clipIds);
+  return p;
+}
+export async function addClips(pid, ids) {
+  await needClips(ids);
+  let pos = projectItems(pid).at(-1)?.pos ?? 0;
+  const rows = ids.map((id) => S.clips.get(id)).filter((c) => c?.duration > 0).map((c) => ({ id: uid(), project_id: pid, clip_id: c.id, pos: ++pos, start_s: 0, end_s: c.kind === "image" ? 5 : c.duration, volume: 1, note: "", card: isMedia(c) ? { on: false } : null, zoom: c.kind === "image", added_by: S.me }));
+  if (!rows.length) return 0;
+  rows.forEach((r) => S.items.set(r.id, r)); render();
+  try { await backend.insert("items", rows); } catch (e) { rows.forEach((r) => S.items.delete(r.id)); render(); oops(e); return 0; }
+  note(pid, rows.length === 1 ? `“${S.clips.get(rows[0].clip_id).title}” ekledi` : `${rows.length} parça ekledi`);
+  return rows.length;
+}
+
+export const KEEPS = [["1 gün", 86400000], ["1 hafta", 7 * 86400000], ["1 ay", 30 * 86400000], ["Sınırsız", 0]];
+export const favChoice = () => {
+  const c = store.get("fav", {}), mine = vals("lists").filter((l) => l.owner === S.me).sort((a, b) => a.created - b.created)[0];
+  return { list: S.lists.get(c.list) || mine || vals("lists")[0], keep: c.keep ?? 0 };
+};
+export function addFav(listId, clipId, keep) {
+  store.set("fav", { list: listId, keep });
+  const now = Date.now();
+  return add("favs", { id: `${listId}:${clipId}`, list_id: listId, clip_id: clipId, added_by: S.me, at: now, expires: keep ? now + keep : null });
+}

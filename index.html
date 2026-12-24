@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Klip Masası</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#ff7f92" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#9b2347" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Klip Masası">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700&family=Nunito:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="app.css">
+<script type="importmap">{"imports":{
+"mediabunny":"https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs",
+"@mediabunny/aac-encoder":"https://cdn.jsdelivr.net/npm/@mediabunny/aac-encoder@1.66.8/dist/bundles/mediabunny-aac-encoder.min.mjs"}}</script>
+</head>
+<body>
+<div id="app"><p class="boot">Klip Masası açılıyor…</p></div>
+<dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>Bu uygulama için JavaScript açık olmalı.</noscript>
+<script type="module">
+import("./app.js").catch((e) => { console.error(e); const p = document.querySelector(".boot"); if (p) p.textContent = e.message?.startsWith("KM:") ? e.message.slice(3) : "Uygulama açılamadı. İnternetini kontrol edip sayfayı yenile; olmazsa Chrome veya Safari'yi güncelle."; });
+</script>
+</body>
+</html>
