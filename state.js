@@ -140,6 +140,8 @@ export function endSound(p, which) {
 }
 const endItem = (p, which) => { const c = endClip(p, which); return c && { id: which, end: true, project_id: p.id, clip_id: c.id, start_s: 0, end_s: c.kind === "image" ? 5 : c.duration, volume: ownVolume(p, which), note: "", card: { on: false }, zoom: false }; };
 export const withEnds = (pid) => { const p = S.projects.get(pid); return p ? [endItem(p, "intro"), ...projectItems(pid), endItem(p, "outro")].filter(Boolean) : []; };
+/** Sıradaki k. parçaya girerken oynayan geçiş {k, s}: parçanın kendi seçimi, yoksa projenin bütün aralar için seçileni. */
+export function joinOf(p, every, k) { const i = every[k], t = k > 0 && i && ((i.end ? p.trans?.outro : i.trans) ?? p.trans?.all); return t && t.k !== "yok" ? t : null; }
 export const span = (i) => i.end_s - i.start_s;
 /** Videonun üstüne eklenen sesler: at videodaki yeri, start ve end dosyanın çalınan bölümü. Videonun sonunu aşan kısım kesilir; tümü aşıyorsa end, start'a eşit olur. */
 export function mixOf(pid) {

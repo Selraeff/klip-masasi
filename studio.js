@@ -2,6 +2,7 @@
 // Klip görüntüsü doğrudan Kick'ten okunur; hazırlanan video önce bu cihazda durur.
 
 import { drawCard, fontReady } from "./cards.js";
+import { drawJoin, joinTimes } from "./gecis.js";
 
 const RATE = 48000;
 export const ZOOM = 0.12; // görselin ekranda kaldığı sürede büyüme payı
@@ -119,8 +120,8 @@ async function clipAudio(M, input, base, it, frames, opt) {
   const out = await ctx.startRendering();
   const ch = [out.getChannelData(0), out.getChannelData(1)];
   const gain = it.volume * (opt.level ? levelGain(ch) : 1);
-  const edge = Math.min(opt.fade ? 0.25 * RATE : 0.008 * RATE, frames / 4); // geçiş kapalıyken de kesimde çıt sesi olmasın
-  for (const c of ch) for (let i = 0; i < c.length; i++) c[i] = soft(c[i] * gain * Math.min(1, i / edge, (c.length - 1 - i) / edge));
+  const [head, tail] = opt.edges.map((s) => Math.min(s * RATE, frames / 4)); // geçiş yokken de kesimde çıt sesi olmasın
+  for (const c of ch) for (let i = 0; i < c.length; i++) c[i] = soft(c[i] * gain * Math.min(1, i / head, (c.length - 1 - i) / tail));
   return out;
 }
 
@@ -166,7 +167,7 @@ async function openTarget(M, name) {
   }
 }
 
-/** items: [{clip, start_s, end_s, volume, card, zoom}], sounds: [{clip, at, start, end, volume, tail}] -> {file, duration, chapters} */
+/** items: [{clip, start_s, end_s, volume, card, zoom, join: parçaya girerkenki geçiş}], sounds: [{clip, at, start, end, volume, tail}] -> {file, duration, chapters} */
 export async function makeVideo({ name, items, sounds = [], format, fade, level, quality, onProgress = () => {}, signal }) {
   if (!canMake()) throw new Error("Bu tarayıcı video hazırlayamıyor. Güncel Chrome veya Safari ile dene.");
   const M = await import("mediabunny");
@@ -175,7 +176,9 @@ export async function makeVideo({ name, items, sounds = [], format, fade, level,
   const W = tall ? short : long, H = tall ? long : short;
   if (!(await M.canEncodeAudio("aac"))) (await import("@mediabunny/aac-encoder")).registerAacEncoder();
 
-  const canvas = new OffscreenCanvas(W, H), g = canvas.getContext("2d", { alpha: false });
+  // Geçiş varsa kare önce page'e çizilir, geçişle birlikte canvas'a aktarılır; held önceki klibin son karesidir.
+  const joined = items.some((i, k) => k && i.join), canvas = new OffscreenCanvas(W, H), page = joined ? new OffscreenCanvas(W, H) : canvas, held = joined ? new OffscreenCanvas(W, H) : null;
+  const g = page.getContext("2d", { alpha: false }), o = joined ? canvas.getContext("2d", { alpha: false }) : g;
   // Kareyi doldurmayan görüntüde arka plan: küçük bir kopyayı bulanıklaştırıp büyüt (süzgeç yoksa daha da küçülterek yumuşat).
   const soften = "filter" in g, bs = soften ? 135 : 18, bl = soften ? 240 : 32, bw = tall ? bs : bl, bh = tall ? bl : bs;
   const tiny = new OffscreenCanvas(bw, bh), tg = tiny.getContext("2d", { alpha: false });
@@ -203,6 +206,7 @@ export async function makeVideo({ name, items, sounds = [], format, fade, level,
       next = load(items[i + 1]); // sıradakini şimdiden indir
       stop();
       const count = Math.max(1, Math.round((it.end_s - it.start_s) * fps)), sound = Math.round((count / fps) * RATE);
+      const long = (x) => x.end_s - x.start_s, after = items[i + 1], come = i && it.join, go = after?.join, side = come ? joinTimes(come, long(items[i - 1]), long(it)).in : 0, exit = go ? joinTimes(go, long(it), long(after)).out : 0;
       let n = 0;
       g.globalAlpha = 1; g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
       // put: görüntüyü verilen tuvale çizer; sw, sh: görüntünün boyu
@@ -218,11 +222,18 @@ export async function makeVideo({ name, items, sounds = [], format, fade, level,
         put(g, (W - w) / 2, (H - h) / 2, w, h);
         if (it.card) drawCard(g, W, H, it.card, n / fps, count / fps);
         if (fade) {
-          const dark = 1 - Math.min(1, (n + 1) / (0.25 * fps), (count - n) / (0.25 * fps));
+          const dark = 1 - Math.min(1, come ? 1 : (n + 1) / (0.25 * fps), go ? 1 : (count - n) / (0.25 * fps));
           if (dark > 0) { g.fillStyle = `rgba(0,0,0,${dark})`; g.fillRect(0, 0, W, H); }
         }
       };
       const push = async () => {
+        if (joined) {
+          const t = (n + 0.5) / fps, end = count / fps;
+          if (t < side) drawJoin(o, W, H, come.k, false, t / side, page, held);
+          else if (t > end - exit) drawJoin(o, W, H, go.k, true, (t - end + exit) / exit, page, page);
+          else o.drawImage(page, 0, 0);
+          if (go && n === count - 1) held.getContext("2d").drawImage(page, 0, 0);
+        }
         await video.add(frame / fps, 1 / fps);
         frame++; n++;
         if (n % 15 === 0) onProgress({ part: (done + n / fps) / total, step: `${i + 1}/${items.length} parça` });
@@ -241,7 +252,7 @@ export async function makeVideo({ name, items, sounds = [], format, fade, level,
           const track = await input.getPrimaryVideoTrack();
           if (!track) throw new Error(`“${it.clip.title}” klibinde görüntü yok.`);
           const base = zero ?? (await input.getFirstTimestamp()) - at; // klibin 0. saniyesinin akıştaki yeri
-          await audio.add(await mix.add(await clipAudio(M, input, base, it, sound, { fade, level }), frame / fps));
+          await audio.add(await mix.add(await clipAudio(M, input, base, it, sound, { level, edges: [come, go].map((j) => (j ? 0.1 : fade ? 0.25 : 0.008)) }), frame / fps));
           const times = function* () { for (let q = n; q < count; q++) yield base + it.start_s + (q + 0.5) / fps; };
           for (const how of [{}, { hardwareAcceleration: "prefer-software" }]) try { // cihazın çözücüsü takılırsa kaldığı kareden yazılımla sürer
             for await (const s of new M.VideoSampleSink(track, how).samplesAtTimestamps(times())) {
