@@ -12,7 +12,7 @@ let paint = () => {}, queued = false;
 export const setPaint = (fn) => (paint = fn);
 export const render = () => { if (!queued) { queued = true; queueMicrotask(() => { queued = false; paint(); }); } };
 
-const CHILD = { lists: [["favs", "list_id"]], projects: [["items", "project_id"], ["activity", "project_id"], ["videos", "project_id"], ["renders", "id"], ["sounds", "project_id"]] };
+const CHILD = { lists: [["favs", "list_id"]], projects: [["items", "project_id"], ["activity", "project_id"], ["videos", "project_id"], ["renders", "id"], ["sounds", "project_id"], ["layers", "project_id"]] };
 const hot = new Map(); // az önce burada değişen alanlar; sunucudan dönen eski yankı üstüne yazmasın
 
 function dropLocal(table, id) {
@@ -41,7 +41,7 @@ export function needClips(ids) {
 export async function loadAll() {
   const all = await Promise.all(TABLES.map((t) => backend.list(t, t === "activity" ? [["at", "gte", Date.now() - 14 * 86400000]] : [])));
   TABLES.forEach((t, i) => (S[t] = new Map(all[i].map((r) => [r.id, r]))));
-  await needClips([...[...S.favs.values(), ...S.items.values(), ...S.ends.values(), ...S.sounds.values()].map((r) => r.clip_id), ...[...S.projects.values()].flatMap(ownEnds), ...[...S.packs.values()].flatMap(ownEnds)]);
+  await needClips([...[...S.favs.values(), ...S.items.values(), ...S.ends.values(), ...S.sounds.values(), ...[...S.layers.values()].filter((l) => l.clip_id)].map((r) => r.clip_id), ...[...S.projects.values()].flatMap(ownEnds), ...[...S.packs.values()].flatMap(ownEnds)]);
   S.ready = true;
   render();
 }
@@ -150,6 +150,14 @@ export function mixOf(pid) {
   const own = vals("sounds").filter((s) => s.project_id === pid).map((s) => ({ id: s.id, row: s, clip: S.clips.get(s.clip_id), at: Math.max(0, lead + s.at_s), start: s.start_s, end: s.end_s, volume: s.volume }));
   const ends = every.filter((i) => i.end).map((i) => ({ id: i.id + "_ses", which: i.id, at: i.id === "intro" ? 0 : sum - span(i), start: 0, end: span(i), ...endSound(p, i.id) }));
   return [...own, ...ends].filter((m) => m.clip).map((m) => { const end = Math.max(m.start, Math.min(m.end, m.clip.duration, m.start + sum - m.at)); return { ...m, end, tail: end < m.clip.duration - 0.05 ? 0.4 : 0.02 }; }).sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1)); // kesilen ses birden susmasın
+}
+const RANK = { media: 1, blur: 2, emoji: 3, text: 4 };
+/** Videonun üstündeki katmanlar, alttan üste: at videodaki yeri, len süresi (videonun sonunu aşan kısım kesilir), start dosyanın çalmaya başladığı yer. */
+export function layersOf(pid, every = withEnds(pid)) {
+  const own = vals("layers").filter((l) => l.project_id === pid); if (!own.length) return own;
+  const sum = total(every), lead = every[0]?.id === "intro" ? span(every[0]) : 0, rank = (l) => (l.kind === "media" && l.look.m ? 0 : RANK[l.kind]);
+  return own.map((row) => { const look = row.look || {}, at = Math.max(0, lead + row.at_s); return { id: row.id, row, kind: row.kind, look, clip: S.clips.get(row.clip_id), at, len: Math.max(0, Math.min((row.end_s - row.start_s) / (look.sp || 1), sum - at)), start: row.start_s, volume: row.volume }; })
+    .filter((l) => l.kind !== "media" || l.clip).sort((a, b) => rank(a) - rank(b) || a.at - b.at || (a.id < b.id ? -1 : 1));
 }
 export const total = (items) => items.reduce((s, i) => s + span(i), 0);
 export const projects = () => vals("projects").sort((a, b) => b.updated - a.updated);

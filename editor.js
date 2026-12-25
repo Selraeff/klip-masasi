@@ -2,28 +2,32 @@
 import { confirmSheet, part } from "./app.js";
 import { FORMATS, LOOKS, cleanFx, clocked, covers, cssFilter, flipped, placed, ratio, srcAt } from "./arac.js";
 import { SECS, TEMPLATES, cardOf, drawCard, fontReady, hueOf, logo } from "./cards.js";
-import { S, add, addClips, del, delProject, endClip, endSound, isMedia, joinOf, mixOf, needClips, newProject, note, ownVolume, patch, projectItems, render, roomLabel, setTarget, span, streamerName, total, vals, withEnds } from "./state.js";
+import { S, add, addClips, del, delProject, endClip, endSound, isMedia, joinOf, mixOf, needClips, newProject, note, ownVolume, layersOf, patch, projectItems, render, roomLabel, setTarget, span, streamerName, total, vals, withEnds } from "./state.js";
 import { backend } from "./backend.js";
 import { auth, fileUrl, keep, sweep } from "./drive.js";
 import { JOINS, drawJoin, joinTimes } from "./gecis.js";
+import { active, room, squeezed } from "./katman.js";
 import { addMedia, addSound, asPlaylist, openMedia } from "./media.js";
 import * as mixer from "./mix.js";
 import { Cancelled, QUALITIES, ZOOM, canMake, fetchVideo, makeVideo, savedVideo } from "./studio.js";
 import { $, ago, closeSheet, esc, face, icon, mb, oops, sheet, store, time, toast, uid } from "./ui.js";
 import { attach } from "./player.js";
+import { bindPanel, bindTouch, closeLayers, drawLayers, hushLayers, laneLayers, layerActions, layerChips, layerPanel, paintPresets, syncLayers, unlockLayers } from "./ust.js";
 import * as youtube from "./youtube.js";
 
-const E = { pid: null, sel: null, at: 0, playing: false, hold: false, src: null };
+export const E = { pid: null, sel: null, at: 0, playing: false, hold: false, src: null };
 const J = { pid: null, ctrl: null, part: 0, step: "" }; // süren video işi
 const ready = new Map(); // bu cihazdaki video: proje -> {file, url, duration, chapters, stamp, at}; at Drive'daki kaydınkiyle aynıysa kaydedilmiştir
 const K = new Map(); // Drive'a kaydedilenler: proje -> {part, ctrl} ya da {error}
 const hue = (c) => hueOf(c?.streamer_id);
 const items = () => projectItems(E.pid);
-const all = () => withEnds(E.pid); // başında introsu, sonunda outrosuyla
+export const all = () => withEnds(E.pid); // başında introsu, sonunda outrosuyla
 const ENDS = { intro: "Intro", outro: "Outro" };
 const byId = (id) => all().find((i) => i.id === id);
-const clipOf = (i) => S.clips.get(i?.clip_id);
-const stampOf = (p) => JSON.stringify([p.format, p.fade, p.level, projectItems(p.id).map((i) => [i.clip_id, i.start_s, i.end_s, i.volume, i.zoom, Object.values(cardOf(p, i)), ...(i.fx ? [i.fx] : [])]), ...withEnds(p.id).filter((i) => i.end).map((i) => [i.id, i.clip_id, ...(i.volume === 1 ? [] : [i.volume])]), ...mixOf(p.id).filter((m) => m.end > m.start).map((m) => ["ses", m.clip.id, m.at, m.start, m.end, m.volume]), ...withEnds(p.id).flatMap((_, k, e) => { const j = joinOf(p, e, k); return j ? [["gecis", k, j.k, j.s]] : []; })]); // ses ve geçiş yoksa eski videoların damgası aynı kalır
+export const clipOf = (i) => S.clips.get(i?.clip_id);
+// Sunucu alanları kendi sırasıyla saklar; damga da o sırayla yazılır.
+const tidy = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.length - b.length || (a < b ? -1 : 1)));
+const stampOf = (p) => JSON.stringify([p.format, p.fade, p.level, projectItems(p.id).map((i) => [i.clip_id, i.start_s, i.end_s, i.volume, i.zoom, Object.values(cardOf(p, i)), ...(i.fx ? [tidy(i.fx)] : [])]), ...withEnds(p.id).filter((i) => i.end).map((i) => [i.id, i.clip_id, ...(i.volume === 1 ? [] : [i.volume])]), ...mixOf(p.id).filter((m) => m.end > m.start).map((m) => ["ses", m.clip.id, m.at, m.start, m.end, m.volume]), ...withEnds(p.id).flatMap((_, k, e) => { const j = joinOf(p, e, k); return j ? [["gecis", k, j.k, j.s]] : []; }), ...layersOf(p.id).filter((l) => l.len > 0).map((l) => ["kat", l.kind, l.clip?.id || "", l.at, l.len, l.start, l.volume, tidy(l.look)])]); // ses, geçiş ve katman yoksa eski videoların damgası aynı kalır
 // Çizime hazır kart: ad boşsa kanalın adı, logo yüklenmişse resmi.
 const pics = new Map();
 function ready4(c, i) {
@@ -35,13 +39,13 @@ function ready4(c, i) {
 
 export const view = {
   html: (id) => {
-    Object.assign(E, { pid: id, sel: null, snd: null, want: null, clip: null, more: false, shape: false, tool: "kes", before: null, at: 0, playing: false, src: null });
+    Object.assign(E, { pid: id, sel: null, snd: null, lay: null, ltool: null, want: null, clip: null, more: false, shape: false, tool: "kes", before: null, at: 0, playing: false, src: null });
     return `<header class="hero slim"><div class="head"><a class="ico" href="#/projeler" aria-label="Projelere dön">${icon("left")}</a><input type="text" class="name grow" id="pname" maxlength="80" aria-label="Proje adı"><span class="faces" id="here"></span><button class="ico" data-a="projectMenu" aria-label="Proje seçenekleri">${icon("dots")}</button></div></header>
     <div class="in editor split"><div><div class="stage"><div class="screen" id="escreen"><img id="ebg" alt=""><video id="ev" playsinline preload="metadata"></video><img id="eimg" alt=""><canvas id="ecv"></canvas></div><div class="bar" id="ebar"></div><div id="elane"></div>
       <div class="row"><button class="play" data-a="playAll" id="eplay" aria-label="Oynat">${icon("play")}</button><span class="num grow" id="eclock"></span><button class="btn main" data-a="makeSheet">${icon("film")} Videoyu hazırla</button></div></div><div id="etop"></div><div id="edone" class="stack"></div></div>
       <div><div id="esound"></div><div id="eitems"></div><div id="emore"></div><div id="elog"></div></div></div>`;
   },
-  enter: async (id) => { U.length = 0; setTarget(id); bindFrame(); bindVideo(); bindDrag(); bindSound(); if (!ready.has(id)) { const f = await savedVideo(id + ".mp4"), m = store.get("video-" + id); if (f && m) { ready.set(id, { file: f, url: URL.createObjectURL(f), ...m }); render(); } } },
+  enter: async (id) => { U.length = 0; setTarget(id); bindFrame(); bindTouch(); bindVideo(); bindDrag(); bindSound(); bindPanel(); if (!ready.has(id)) { const f = await savedVideo(id + ".mp4"), m = store.get("video-" + id); if (f && m) { ready.set(id, { file: f, url: URL.createObjectURL(f), ...m }); render(); } } },
   draw,
 };
 
@@ -54,22 +58,22 @@ function draw(id) {
   const its = items(), every = all(), sum = total(every);
   if (E.hold) return; // parmak kaydırıcıdayken listeyi yenileme
   if (E.sel && !S.items.has(E.sel)) E.sel = null;
-  const mix = mixOf(id), mine = mix.find((m) => m.row && m.id === E.snd); if (!mine) E.snd = null;
+  const mix = mixOf(id), mine = mix.find((m) => m.row && m.id === E.snd); if (!mine) E.snd = null; if (E.lay && !S.layers.has(E.lay)) E.lay = null; const tops = layersOf(id, every), top4 = tops.find((l) => l.id === E.lay);
   mixer.warm(mix);
   const w = every.findIndex((i) => i.id === E.want); // ilk parça eklenince ya da intro değişince önizleme yenilensin
   if (w < 0 || every[w].clip_id !== E.clip) { E.want = null; if (clipOf(every[Math.max(0, w)])) { stop(); show(Math.max(0, w), { play: false }); } }
-  $("#escreen").style.setProperty("--r", ratio(p.format)); $(".stage").classList.toggle("slim", !!E.sel); $("#escreen").classList.toggle("grab", !!E.sel && E.tool === "yer");
+  $("#escreen").style.setProperty("--r", ratio(p.format)); $(".stage").classList.toggle("slim", !!(E.sel || top4)); $(".stage").classList.toggle("lay", !!top4); $("#escreen").classList.toggle("grab", E.sel ? E.tool === "yer" : !!top4 && top4.look.m !== "ses");
+  const slid = ["#eitems .tools", "#eitems .looks", "#esound .tools", "#esound .looks", "#elane .chips"].map((q) => [q, $(q)?.scrollLeft]); // yenilenince yana kaydırılan yer kaybolmasın
   const shape = (f) => `<i class="shape" style="--r:${ratio(f)}"></i>`;
   part("etop", `<div class="chips"><button class="chip" data-a="shape" aria-expanded="${E.shape}">${shape(p.format)} Ekran ${esc(p.format)}</button>${U.length ? `<button class="chip" data-a="undo">${icon("undo")} Geri al</button>` : ""}</div>${E.shape ? `<div class="shapes">${FORMATS.map(([f, n]) => `<button data-a="format" data-f="${f}" aria-pressed="${p.format === f}">${shape(f)}<b class="num">${f}</b><span>${n}</span></button>`).join("")}</div>` : ""}`);
   part("ebar", every.map((i) => `<button data-a="select" data-id="${i.id}" style="flex:${span(i)} 1 0;--c:${i.end ? "var(--dim)" : hue(clipOf(i))}" aria-label="${esc(clipOf(i)?.title)}" aria-current="${i.id === E.want}"></button>`).join(""));
-  part("elane", every.length ? lane(mix, sum) : ""); part("esound", mine ? soundPanel(mine, sum) : "");
+  part("elane", every.length ? lane(tops, mix, sum) : ""); part("esound", mine ? soundPanel(mine, sum) : top4 ? layerPanel(top4, sum) : ""); paintPresets();
   if (!E.playing) $("#eclock").innerHTML = `<b class="big" style="font-size:20px">${time(sum)}</b><br><span class="small dim">${its.length} parça</span>`;
   const cap = (id) => every.filter((i) => i.id === id).map(capRow).join(""), top = cap("intro"), tail = cap("outro");
-  const slid = [".tools", ".looks"].map((q) => [q, $("#eitems " + q)?.scrollLeft]); // yenilenince yana kaydırılan yer kaybolmasın
   const joint = (id) => { const k = every.findIndex((i) => i.id === id); return k > 0 ? jointRow(id, joinOf(p, every, k)) : ""; };
   part("eitems", top + (its.length ? its.map((i, k) => joint(i.id) + row(i, k, its.length)).join("") + joint("outro") + tail + `<a class="btn wide" style="margin-top:12px" href="#/klipler">${icon("plus")} Klip ekle</a><button class="btn wide" style="margin-top:8px" data-a="addMedia">${icon("pic")} Kendi videonu veya görselini ekle</button><button class="btn wide" style="margin-top:8px" data-a="addSound">${icon("note")} Ses dosyası ekle</button><button class="btn wide" style="margin-top:4px;background:none" data-a="addLink">${icon("link")} Kick bağlantısıyla ekle</button>`
     : `<div class="empty"><b>Projede klip yok</b><p>Kliplerdeki artıya dokun, buraya sırayla dizilsinler.</p><a class="btn main" href="#/klipler">Klip seç</a><button class="btn" data-a="addMedia">Kendi videonu veya görselini ekle</button><button class="btn" data-a="addLink">Kick bağlantısıyla ekle</button></div>` + tail));
-  for (const [q, x] of slid) { const el = x && $("#eitems " + q); if (el) el.scrollLeft = x; }
+  for (const [q, x] of slid) { const el = x && $(q); if (el) el.scrollLeft = x; }
   part("emore", `<button class="btn wide" style="margin-top:4px;background:none" data-a="more" aria-expanded="${E.more}">${icon(E.more ? "up" : "down")} Gelişmiş seçenekler</button>${E.more ? `<div class="stack" style="gap:8px;margin-top:4px">${Object.keys(ENDS).map((k) => { const c = endClip(p, k); return `<button class="pick" data-a="endSheet" data-n="${k}">${c ? `<img class="mini" src="${esc(c.thumb)}" alt="">` : icon("film")}<span class="grow" style="min-width:0"><b>${ENDS[k]} değiştir</b><br><span class="small dim cut" style="display:block">${p[k] ? "Bu projeye özel: " + esc(c?.title) : c ? "Ortak " + k : "Seçilmedi"}</span></span>${icon("right")}</button>`; }).join("")}${Object.keys(ENDS).map((k) => { const s = endSound(p, k); return `<button class="pick" data-a="endSound" data-n="${k}"><span class="badge">${icon("note")}</span><span class="grow" style="min-width:0"><b>${ENDS[k]} sesi</b><br><span class="small dim cut" style="display:block">${p[k + "_ses"] ? "Bu projeye özel: " + esc(s?.clip.title) : p.ses?.[k]?.off ? "Bu projede ek ses yok" : s ? "Ortak ses: " + esc(s.clip.title) : "Ek ses seçilmedi"}</span></span>${icon("right")}</button>`; }).join("")}</div>` : ""}`);
   const r = ready.get(id), vids = vals("videos").filter((v) => v.project_id === id).sort((a, b) => b.at - a.at), P = { unlisted: "Liste dışı", private: "Gizli", public: "Herkese açık" };
   const kept = S.renders.get(id), other = kept && kept.at !== r?.at && !(K.get(id)?.part >= 0) ? kept : null;
@@ -87,23 +91,25 @@ function row(i, k, n) {
   const c = clipOf(i), open = i.id === E.sel, fx = i.fx || {}, cut = c && c.kind !== "image" && !fx.fz && (i.start_s > 0.05 || i.end_s < c.duration - 0.05);
   return `<div class="item ${open ? "sel" : ""}" data-item="${i.id}" style="--c:${hue(c)}"><div class="line"><span class="grip" aria-hidden="true">${icon("grip")}</span><button class="open" data-a="select" data-id="${i.id}" aria-expanded="${open}"><span class="pic"><img src="${esc(c?.thumb)}" alt="" loading="lazy"><span>${k + 1}</span></span><span style="min-width:0"><b class="cut" style="display:block">${esc(c?.title || "Klip yükleniyor")}</b><span class="small dim cut num" style="display:block">${esc(streamerName(c))}${c?.source ? " · #" + esc(roomLabel(c.source)) : ""} · ${time(span(i))}${cut ? " kısaltıldı" : ""}${fx.fz ? " · donmuş kare" : ""}${fx.sp ? " · " + times(fx.sp) : ""}${fx.rv ? " · ters" : ""}${i.volume !== 1 ? ` · ses %${Math.round(i.volume * 100)}` : ""}</span>${i.note ? `<span class="small cut" style="display:block">${esc(i.note)}</span>` : ""}</span></button></div>${open && c ? panel(i, c, k, n) : ""}</div>`;
 }
-const secs = (v) => String(Math.round(v * 10) / 10).replace(".", ",") + " sn", times = (v) => String(Math.round(v * 100) / 100).replace(".", ",") + "×";
+export const secs = (v) => String(Math.round(v * 10) / 10).replace(".", ",") + " sn", times = (v) => String(Math.round(v * 100) / 100).replace(".", ",") + "×";
 const pct = (v, c) => ((v / c.duration) * 100).toFixed(2);
 
 // ---- geri alma: bu cihazda yapılan son değişiklikler ----
 const U = [];
 function changeAll(list, wait = 0) {
   const b = E.before; E.before = null; list = list.filter(([t, id]) => S[t].has(id)); if (!list.length) return;
-  const sig = list.map(([t, id, p]) => t + id + Object.keys(p)).join(), at = Date.now(), old = list.map(([t, id, p]) => [t, id, Object.fromEntries(Object.keys(p).map((k) => [k, (b?.id === id ? b : S[t].get(id))[k] ?? null]))]);
+  const parts = (t, id, k, v) => (k !== "fx" && k !== "look" ? k : [k, ...Object.keys({ ...S[t].get(id)[k], ...v }).filter((x) => ((b?.id === id ? b : S[t].get(id))[k] || {})[x] !== (v || {})[x])].join("."));
+  const sig = list.map(([t, id, p]) => t + id + Object.keys(p).map((k) => parts(t, id, k, p[k]))).join(), at = Date.now(), old = list.map(([t, id, p]) => [t, id, Object.fromEntries(Object.keys(p).map((k) => [k, (b?.id === id ? b : S[t].get(id))[k] ?? null]))]);
   if (U.sig === sig && at - U.at < 1000 && U.length) U.at = at; else { U.push(old); Object.assign(U, { sig, at }); if (U.length > 60) U.shift(); }
   return Promise.all(list.map(([t, id, p]) => patch(t, id, p, wait)));
 }
-// Klip ekleyen ya da çıkaran adımlar: made eklenenler, gone çıkarılanlar
-const step = (back, made = [], gone = []) => { U.push(Object.assign(back.map((i) => ["items", i.id, { start_s: i.start_s, end_s: i.end_s, trans: i.trans ?? null }]), { made, gone })); U.sig = ""; render(); };
-const change = (table, id, p, wait) => changeAll([[table, id, p]], wait);
+// Klip ya da katman ekleyen, çıkaran adımlar: made eklenenler, gone çıkarılanlar; tablosu yazmayan kliptir. merge: bu adıma katılan önceki adım sayısı
+export const step = (back, made = [], gone = [], merge = 0) => { if (merge) U.splice(-merge); const list = (r) => r.map((x) => (Array.isArray(x) ? x : ["items", x])); U.push(Object.assign(back.map((i) => (Array.isArray(i) ? i : ["items", i.id, { start_s: i.start_s, end_s: i.end_s, trans: i.trans ?? null }])), { made: list(made), gone: list(gone) })); U.sig = ""; render(); };
+export const change = (table, id, p, wait) => changeAll([[table, id, p]], wait);
 const setFx = (p, wait) => change("items", E.sel, { fx: cleanFx({ ...cur().fx, ...p }) }, wait);
 
 // ---- seçilen klibin araçları ----
+export const act = (a, name, ic, on = null, data = "") => `<button data-a="${a}" ${data} ${on === null ? "" : `aria-pressed="${on}"`}><span>${icon(ic)}</span>${name}</button>`;
 const KEYS = { yer: ["x", "y", "z", "mi", "bg"], renk: ["co", "br", "ct", "st"] };
 const SHOW = { sp: times, fz: secs, z: (v) => shareText(v), br: (v) => shareText(v), ct: (v) => shareText(v), st: (v) => shareText(v), fi: (v) => (v ? secs(v) : "Kapalı"), fo: (v) => (v ? secs(v) : "Kapalı") };
 const slide = (k, label, v, min, max, step) => `<div><div class="row"><b class="grow">${label}</b><b class="num" data-show="${k}">${SHOW[k](v)}</b></div><input type="range" class="vol" data-fx="${k}" min="${min}" max="${max}" step="${step}" value="${v}" aria-label="${label}"></div>`;
@@ -112,7 +118,7 @@ function fill(i) { const pic = clipOf(i)?.kind === "image", el = pic ? $("#eimg"
 function panel(i, c, k, n) {
   const pic = c.kind === "image", fx = i.fx || {}, own = isMedia(c), max = Math.max(20, Math.ceil(i.end_s / 10) * 10), r = (name, v, label) => `<input type="range" data-trim="${name}" min="0" max="${c.duration}" step="0.1" value="${v}" aria-label="${label}">`;
   const voice = !pic && !fx.fz, tools = [["kes", pic || fx.fz ? "Süre" : "Kes", "cut"], ["yer", "Yerleşim", "frame"], ...(voice ? [["hiz", "Hız", "speed"], ["ses", "Ses", "vol"]] : []), ["renk", "Renk", "drop"], ["not", "Not", "edit"]], tool = tools.some((t) => t[0] === E.tool) ? E.tool : "kes";
-  const act = (a, name, ic, on = null, data = "") => `<button data-a="${a}" ${data} ${on === null ? "" : `aria-pressed="${on}"`}><span>${icon(ic)}</span>${name}</button>`, share = (what) => `<div class="chips flow"><button class="chip" data-a="toolAll">${icon("copy")} Bütün kliplere uygula</button>${KEYS[what].some((x) => fx[x]) ? `<button class="chip" data-a="toolReset">${icon("undo")} Sıfırla</button>` : ""}</div>`;
+  const share = (what) => `<div class="chips flow"><button class="chip" data-a="toolAll">${icon("copy")} Bütün kliplere uygula</button>${KEYS[what].some((x) => fx[x]) ? `<button class="chip" data-a="toolReset">${icon("undo")} Sıfırla</button>` : ""}</div>`;
   const body = {
     kes: () => fx.fz ? `${slide("fz", "Ekranda kalma süresi", fx.fz, 0.5, 10, 0.5)}<p class="small dim hide" data-show="len"></p>` : pic ? `<div><div class="row"><b class="grow">Ekranda kalma süresi</b><b class="num" data-show="stay">${secs(i.end_s)}</b></div><div class="row"><button class="ico" data-a="stay" data-n="-1" aria-label="Bir saniye kısalt" style="font-size:26px">−</button><input type="range" class="vol" data-stay min="1" max="${max}" step="0.5" value="${i.end_s}" aria-label="Görselin ekranda kalma süresi"><button class="ico" data-a="stay" data-n="1" aria-label="Bir saniye uzat" style="font-size:26px">+</button></div></div>`
       : `<div class="trim"><span class="rail"></span><span class="keep" style="left:${pct(i.start_s, c)}%;right:${(100 - pct(i.end_s, c)).toFixed(2)}%"></span>${r("start_s", i.start_s, "Başlangıç")}${r("end_s", i.end_s, "Bitiş")}</div>
@@ -126,17 +132,16 @@ function panel(i, c, k, n) {
     renk: () => `<div class="looks">${LOOKS.map(([v, t]) => `<button data-a="look" data-v="${v}" aria-pressed="${(fx.co || "") === v}"><img src="${esc(c.thumb)}" alt="" style="filter:${cssFilter({ co: v }) || "none"}">${t}</button>`).join("")}</div>${slide("br", "Parlaklık", fx.br ?? 1, 0.4, 1.8, 0.02)}${slide("ct", "Kontrast", fx.ct ?? 1, 0.4, 1.8, 0.02)}${slide("st", "Canlılık", fx.st ?? 1, 0, 2.5, 0.05)}${share("renk")}`,
     not: () => `<label class="f">Ekip için not<input type="text" data-text="note" maxlength="200" value="${esc(i.note)}" placeholder="Örneğin: sonunu biraz kıs"></label>`,
   };
-  return `<div class="panel"><div class="tools" id="etools">${tools.map(([v, t, ic]) => act("tool", t, ic, v === tool, `data-n="${v}"`)).join("")}<i></i>${voice ? act("freeze", "Dondur", "ice") + act("reverse", "Ters", "back", !!fx.rv) : ""}${act("cardSheet", own ? "Başlık" : "İsim kartı", "text", !!cardOf(S.projects.get(E.pid), i).on)}${act("twin", "Kopyala", "copy")}${k ? act("move", "Öne al", "up", null, `data-n="-1"`) : ""}${k < n - 1 ? act("move", "Arkaya al", "down", null, `data-n="1"`) : ""}${act("drop", "Çıkar", "trash")}</div>${body[tool]()}</div>`;
+  return `<div class="panel"><div class="tools" id="etools">${tools.map(([v, t, ic]) => act("tool", t, ic, v === tool, `data-n="${v}"`)).join("")}<i></i>${voice ? act("freeze", "Dondur", "ice") + act("reverse", "Ters", "back", !!fx.rv) + act("splitSound", "Sesini ayıkla", "note") : ""}${fx.fz ? "" : act("lift", "Üste bindir", "over")}${act("cardSheet", own ? "Başlık" : "İsim kartı", "text", !!cardOf(S.projects.get(E.pid), i).on)}${act("twin", "Kopyala", "copy")}${k ? act("move", "Öne al", "up", null, `data-n="-1"`) : ""}${k < n - 1 ? act("move", "Arkaya al", "down", null, `data-n="1"`) : ""}${act("drop", "Çıkar", "trash")}</div>${body[tool]()}</div>`;
 }
 
 // ---- sesler: görüntünün altındaki şerit ve seçilen sesin ayarları ----
-const lead = () => { const i = all()[0]; return i?.id === "intro" ? span(i) : 0; };
-const head = () => { const its = all(), k = its.findIndex((i) => i.id === E.want); return k < 0 ? 0 : total(its.slice(0, k)) + local(its[k]); }; // videonun kaçıncı saniyesindeyiz
-const shareText = (v) => `%${Math.round(v * 100)}`;
-function lane(mix, sum) {
-  const rows = []; // üst üste binen sesler alt alta dizilir
-  for (const m of mix) { const a = Math.min(m.at, sum) / sum, b = Math.max(a + 0.09, (m.at + m.end - m.start) / sum); let r = rows.find((x) => x.to <= a + 0.001); if (!r) rows.push((r = { to: 0, list: [] })); r.to = b; r.list.push({ m, a: Math.min(a, 0.91), w: Math.min(1, b) - Math.min(a, 0.91) }); }
-  return `<div class="lane">${rows.map((r) => `<div class="track">${r.list.map(({ m, a, w }) => `<button class="${m.which ? "fixed" : ""} ${m.end > m.start ? "" : "off"}" ${m.which ? `data-a="endSound" data-n="${m.which}"` : `data-a="sound" data-id="${m.id}"`} style="left:${(a * 100).toFixed(2)}%;width:${(w * 100).toFixed(2)}%" aria-current="${m.id === E.snd}" aria-label="${esc(m.which ? ENDS[m.which] + " sesi" : m.clip.title + " sesi")}">${icon("note")}<span class="cut">${esc(m.which ? ENDS[m.which] + " sesi" : m.clip.title)}</span></button>`).join("")}</div>`).join("")}${mix.some((m) => !m.which) ? "" : `<button class="new" data-a="addSound">${icon("note")} Ses ekle</button>`}</div>`;
+export const lead = () => { const i = all()[0]; return i?.id === "intro" ? span(i) : 0; };
+export const head = () => { const its = all(), k = its.findIndex((i) => i.id === E.want); return k < 0 ? 0 : total(its.slice(0, k)) + local(its[k]); }; // videonun kaçıncı saniyesindeyiz
+export const shareText = (v) => `%${Math.round(v * 100)}`;
+function lane(tops, mix, sum) {
+  const pack = (list) => { const rows = []; for (const x of list) { const a = Math.min(0.91, x.a / sum), b = Math.min(1, Math.max(a + 0.09, x.b / sum)); let r = rows.find((y) => y.to <= a + 0.001); if (!r) rows.push((r = { to: 0, html: "" })); r.to = b; r.html += x.html(`left:${(a * 100).toFixed(2)}%;width:${((b - a) * 100).toFixed(2)}%`); } return rows.map((r) => `<div class="track">${r.html}</div>`).join(""); }; // üst üste binenler alt alta dizilir
+  return `<div class="lane">${pack(laneLayers(tops))}${pack(mix.map((m) => ({ a: m.at, b: m.at + m.end - m.start, html: (style) => { const name = m.which ? ENDS[m.which] + " sesi" : m.clip.title; return `<button class="${m.which ? "fixed" : ""} ${m.end > m.start ? "" : "off"}" ${m.which ? `data-a="endSound" data-n="${m.which}"` : `data-a="sound" data-id="${m.id}"`} style="${style}" aria-current="${m.id === E.snd}" aria-label="${esc(m.which ? name : name + " sesi")}">${icon("note")}<span class="cut">${esc(name)}</span></button>`; } })))}<div class="chips">${layerChips()}</div></div>`;
 }
 function soundPanel(m, sum) {
   const s = m.row, c = m.clip, over = m.end <= m.start, r = (name, v, label) => `<input type="range" data-strim="${name}" min="0" max="${c.duration}" step="0.1" value="${v}" aria-label="${label}">`;
@@ -164,12 +169,15 @@ function bindSound() {
     if ("svol" in t.dataset) change("sounds", s.id, { volume: +t.value }, 250); else if ("sat" in t.dataset) soundMove(+t.value); else if (t.dataset.strim) change("sounds", s.id, { start_s: s.start_s, end_s: s.end_s }, 250);
   });
 }
-function playFrom(at, until = 0) { // videonun verilen saniyesinden (until varsa oraya kadar) oynatır
+/** Görüntüyü videonun verilen saniyesine getirir. */
+export function seekTo(at) { const its = all(); if (!its.length) return; let t = 0, k = its.findIndex((i) => (t += span(i)) > at + 0.001); if (k < 0) k = its.length - 1; if (E.playing) stop(); show(k, { play: false, at: Math.max(0, Math.min(span(its[k]) - 0.05, at - total(its.slice(0, k)))) }); }
+export function playFrom(at, until = 0) { // videonun verilen saniyesinden (until varsa oraya kadar) oynatır
   const its = all(); let t = 0, k = its.findIndex((i) => (t += span(i)) > at + 0.01); if (!its.length) return; if (k < 0) return toast("Video burada bitmiş oluyor.");
-  stop(); mixer.unlock(mixOf(E.pid)); E.sel = null; E.solo = false; E.until = until; began(); show(k, { play: true, at: at - (t - span(its[k])) });
+  stop(); unlock(); E.sel = null; E.solo = false; E.until = until; began(); show(k, { play: true, at: at - (t - span(its[k])) });
 }
+const unlock = () => { mixer.unlock(mixOf(E.pid)); unlockLayers(); };
 function began() { E.playing = true; const b = $("#eplay"); b.innerHTML = icon("pause"); b.setAttribute("aria-label", "Duraklat"); }
-document.addEventListener("visibilitychange", () => { if (document.hidden && E.playing && mixOf(E.pid).length) stop(); }); // başka uygulamaya geçince ses arkada sürmesin
+document.addEventListener("visibilitychange", () => { if (document.hidden && E.playing && (mixOf(E.pid).length || layersOf(E.pid).length)) stop(); }); // başka uygulamaya geçince ses arkada sürmesin
 
 const soundRow = (c, attr, on, sub, kill) => `<div class="row"><button class="pick" ${attr} ${on === null ? "" : `aria-pressed="${on}"`}><span class="badge">${icon("note")}</span><span class="grow" style="min-width:0"><b class="cut" style="display:block">${esc(c.title)}</b><span class="small dim">${sub ?? time(c.duration)}</span></span>${on === null ? "" : `<span class="mark">${icon("check")}</span>`}</button>${kill ? `<button class="ico" data-kill="${c.id}" aria-label="${esc(c.title)} sil">${icon("trash")}</button>` : ""}</div>`;
 const pickSound = (word) => `<label class="btn wide" id="spick">${icon("plus")} ${word}<input type="file" id="sfile" accept="audio/*,video/*"></label><p class="small dim">MP3, M4A, WAV olabilir. Video seçersen yalnızca sesi alınır.</p>`;
@@ -188,14 +196,14 @@ function soundSheet() {
     const s = { id: uid(), project_id: pid, clip_id: c.id, at_s: 0, start_s: 0, end_s: c.duration, volume: 0.5, added_by: S.me };
     if (!(await add("sounds", s))) return;
     note(pid, `“${c.title}” sesini ekledi`); if (job.isConnected) await closeSheet();
-    if (E.pid === pid) { E.sel = null; E.snd = s.id; render(); setTimeout(toPart, 50, "#esound"); } toast("Ses eklendi. Yerini ve seviyesini buradan ayarla.");
+    step([], [["sounds", s.id]]); if (E.pid === pid) { E.sel = null; E.lay = null; E.snd = s.id; render(); setTimeout(toPart, 50, "#esound"); } toast("Ses eklendi. Yerini ve seviyesini buradan ayarla.");
   };
   $("#sfile").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; $("#spick").classList.add("hide"); lib.classList.add("hide"); try { await put(await sendSound(f, job)); } catch (x) { oops(x); } if (job.isConnected) { job.innerHTML = ""; e.target.value = ""; $("#spick").classList.remove("hide"); lib.classList.remove("hide"); } };
   lib.onclick = (e) => { const u = e.target.closest("[data-use]"), k = e.target.closest("[data-kill]"); if (u && !lib.dataset.busy) { lib.dataset.busy = 1; put(S.clips.get(u.dataset.use)).finally(() => delete lib.dataset.busy); } else if (k) killMedia(S.clips.get(k.dataset.kill), "Ses"); };
 }
 // Seçilen sesin ayarları yapışkan görüntünün hemen altında dursun.
 // Açılan ayarları, tepede duran görüntünün hemen altına getirir.
-const toPart = (q) => { const el = $(q), top = $(".stage"); if (!el?.firstChild || !top) return; const wide = matchMedia("(min-width: 1000px)").matches, gap = el.getBoundingClientRect().top - (wide ? 10 : top.getBoundingClientRect().height + 4); if (gap < 0 || gap > (wide ? innerHeight * 0.4 : 40)) scrollTo({ top: scrollY + gap, behavior: "smooth" }); };
+export const toPart = (q) => { const el = $(q), top = $(".stage"); if (!el?.firstChild || !top) return; const wide = matchMedia("(min-width: 1000px)").matches, gap = el.getBoundingClientRect().top - (wide ? 10 : top.getBoundingClientRect().height + 4); if (gap < 0 || gap > (wide ? innerHeight * 0.4 : 40)) scrollTo({ top: scrollY + gap, behavior: "smooth" }); };
 // İntroya ya da outroya eklenen sesi yalnızca bu projede değiştirir; Kaydet'e basılana kadar hiçbir şey yazılmaz.
 function endSoundSheet(which) {
   const pid = E.pid, p = S.projects.get(pid), key = which + "_ses", set = p.ses?.[which] || {}, sharedRow = S.ends.get(key), shared = S.clips.get(sharedRow?.clip_id), film = endClip(p, which), name = which === "intro" ? "intronun" : "outronun";
@@ -229,9 +237,9 @@ function endSoundSheet(which) {
 }
 // Kendi medyasını herkesten siler: kullanıldığı projelerden de çıkarır.
 function killMedia(c, word) {
-  const its = vals("items").filter((i) => i.clip_id === c.id), sounds = vals("sounds").filter((s) => s.clip_id === c.id), caps = vals("projects").flatMap((p) => ["intro", "outro", "intro_ses", "outro_ses"].filter((w) => p[w] === c.id).map((w) => [p.id, w])), n = new Set([...[...its, ...sounds].map((i) => i.project_id), ...caps.map(([id]) => id)]).size;
+  const its = vals("items").filter((i) => i.clip_id === c.id), sounds = vals("sounds").filter((s) => s.clip_id === c.id), tops = vals("layers").filter((l) => l.clip_id === c.id), caps = vals("projects").flatMap((p) => ["intro", "outro", "intro_ses", "outro_ses"].filter((w) => p[w] === c.id).map((w) => [p.id, w])), n = new Set([...[...its, ...sounds, ...tops].map((i) => i.project_id), ...caps.map(([id]) => id)]).size;
   confirmSheet(`${word} silinsin mi?`, `“${c.title}” herkes için silinir${n ? ` ve ${n} projeden çıkar` : ""}. Bu geri alınamaz.`, "Sil", async () => {
-    try { for (const i of its) await del("items", i.id); for (const s of sounds) await del("sounds", s.id); for (const [id, w] of caps) await patch("projects", id, { [w]: null }); for (const k of vals("packs")) for (const w of ["intro", "outro"]) if (k[w] === c.id) await patch("packs", k.id, { [w]: null }); await backend.remove("clips", c.id); S.clips.delete(c.id); sweep(); toast(`${word} silindi`); } catch (err) { oops(err); }
+    try { for (const i of its) await del("items", i.id); for (const s of sounds) await del("sounds", s.id); for (const l of tops) await del("layers", l.id); for (const [id, w] of caps) await patch("projects", id, { [w]: null }); for (const k of vals("packs")) for (const w of ["intro", "outro"]) if (k[w] === c.id) await patch("packs", k.id, { [w]: null }); await backend.remove("clips", c.id); S.clips.delete(c.id); sweep(); toast(`${word} silindi`); } catch (err) { oops(err); }
   });
 }
 
@@ -257,12 +265,12 @@ function show(k, { play = E.playing, at = null } = {}) {
   if (E.src !== c.playback) { E.src = c.playback; if (isMedia(c)) openMedia(c.playback).then((m) => { if (E.src !== c.playback) return; attach(v, c.playback, fail, { text: asPlaylist(m), auth: m.auth }); }).catch(fail); else attach(v, c.playback, fail); v.poster = c.thumb || ""; v.addEventListener("loadedmetadata", () => { if (E.src === c.playback) go(); }, { once: true }); } else go();
   render();
 }
-function stop() { E.playing = false; E.until = 0; vid()?.pause(); mixer.hush(); const b = $("#eplay"); if (b) { b.innerHTML = icon("play"); b.setAttribute("aria-label", "Oynat"); } render(); }
+export function stop() { E.playing = false; E.until = 0; vid()?.pause(); mixer.hush(); hushLayers(); const b = $("#eplay"); if (b) { b.innerHTML = icon("play"); b.setAttribute("aria-label", "Oynat"); } render(); }
 function bindVideo() {
   const v = vid(), img = $("#eimg");
   let last = 0;
   const tick = (ms) => {
-    if (!v.isConnected) return mixer.quiet();
+    if (!v.isConnected) { closeLayers(); return mixer.quiet(); }
     const gone = Math.min(1, (ms - last) / 1000 || 0); last = ms;
     const its = all(), k = its.findIndex((x) => x.id === E.want), i = its[k];
     const pic = clipOf(i)?.kind === "image", clock = i && own4(i), here = i && E.src === clipOf(i)?.playback;
@@ -275,7 +283,11 @@ function bindVideo() {
       }
       dress(i, pic ? img : v);
     }
-    if (i) mixer.sync(mixOf(E.pid), total(its.slice(0, k)) + local(i), E.playing && (clock || (!v.paused && !v.seeking && v.readyState > 2 && E.src === clipOf(i)?.playback)));
+    const tops = i ? layersOf(E.pid, its) : [], now = i ? total(its.slice(0, k)) + local(i) : 0;
+    if (i) {
+      const moving = E.playing && (clock || (!v.paused && !v.seeking && v.readyState > 2 && E.src === clipOf(i)?.playback)); mixer.sync(mixOf(E.pid), now, moving);
+      const mute = syncLayers(tops, now, moving) || !i.volume; if (!pic && here && v.muted !== mute) v.muted = mute;
+    }
     if (i && E.playing && (clock || (!v.seeking && here))) {
       if (local(i) >= span(i) - 0.03 || (!clock && v.ended)) { if (E.solo || k + 1 >= its.length) stop(); else show(k + 1, { play: true }); }
       else $("#eclock").textContent = `${time(total(its.slice(0, k)) + local(i))} / ${time(total(its))}`;
@@ -284,8 +296,9 @@ function bindVideo() {
     const cv = $("#ecv"), r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1), w = Math.round(r.width * dpr), h = Math.round(r.height * dpr), g = cv.getContext("2d");
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } else g.clearRect(0, 0, w, h);
     if (i && w) {
-      const p = S.projects.get(E.pid), t = local(i), c = cardOf(p, i), card = (g) => { if (c.on) drawCard(g, w, h, ready4(c, i), E.playing ? t : Math.max(t, c.secs ? Math.min(1, span(i) / 2) : 1), span(i)); };
-      if (!between(g, w, h, its, k, t, pic, card)) card(g);
+      const p = S.projects.get(E.pid), t = local(i), c = cardOf(p, i), card = (g, w4 = w, h4 = h) => { if (c.on) drawCard(g, w4, h4, ready4(c, i), E.playing ? t : Math.max(t, c.secs ? Math.min(1, span(i) / 2) : 1), span(i)); }, on = active(tops, now), R = room(on, w, h);
+      if (!between(g, w, h, its, k, t, pic, card, R)) { if ((R || on.some((l) => l.kind === "blur")) && (pic ? img.naturalWidth : here && v.readyState > 1)) whole(g, w, h, i, t, pic, card, R); else card(g); } // yarım ekran ve bulanık alan için alttaki klip de tuvale çizilir
+      drawLayers(g, w, h, on, now);
     }
     requestAnimationFrame(tick);
   };
@@ -317,7 +330,15 @@ function bindFrame() {
 }
 // Oynarken geçişi üstteki tuvale çizer; geçiş yoksa false döner. Sıradaki klip yüklenirken önceki klibin son karesi durur.
 const page = document.createElement("canvas"), held = document.createElement("canvas");
-function between(g, w, h, its, k, t, pic, card) {
+function whole(c, w, h, i, t, pic, card, R) {
+  const src = pic ? $("#eimg") : vid(), sw = pic ? src.naturalWidth : src.videoWidth, sh = pic ? src.naturalHeight : src.videoHeight, grow = i.zoom ? 1 + ZOOM * Math.min(1, t / span(i)) : 1, bg = $("#ebg"), soft = "filter" in c, tone = cssFilter(i.fx);
+  const b = R ? squeezed(i.fx, R, w, h, sw, sh, grow) : placed(i.fx, w, h, sw, sh, grow);
+  c.fillStyle = (!R && i.fx?.bg) || "#000"; c.fillRect(0, 0, w, h);
+  if (!R && !i.fx?.bg && bg.naturalWidth && !covers(b, w, h)) { const f = Math.max(w / bg.naturalWidth, h / bg.naturalHeight) * 1.15, bw = bg.naturalWidth * f, bh = bg.naturalHeight * f; if (soft) c.filter = `${tone} blur(${Math.round(w * 0.03)}px) brightness(.65)`; c.drawImage(bg, (w - bw) / 2, (h - bh) / 2, bw, bh); }
+  c.save(); if (R) { c.beginPath(); c.rect(R.x, R.y, R.w, R.h); c.clip(); } if (soft) c.filter = tone || "none"; flipped(c, i.fx?.mi, b, () => c.drawImage(src, b.x, b.y, b.w, b.h)); c.restore(); if (soft) c.filter = "none";
+  c.save(); if (R) c.translate(R.x, R.y); card(c, R?.w, R?.h); c.restore();
+}
+function between(g, w, h, its, k, t, pic, card, R) {
   const p = S.projects.get(E.pid), i = its[k], come = joinOf(p, its, k), go = joinOf(p, its, k + 1), v = vid(), img = $("#eimg");
   if (!E.playing || E.solo || !(come || go)) return false;
   const come4 = come && held.dataset.id === i.id && held.width === w, ok = pic ? img.naturalWidth : v.readyState > 1 && (!v.seeking || i.fx?.rv) && E.src === clipOf(i).playback;
@@ -325,10 +346,7 @@ function between(g, w, h, its, k, t, pic, card) {
   const side = come4 ? joinTimes(come, span(its[k - 1]), span(i)).in : 0, exit = go ? joinTimes(go, span(i), span(its[k + 1])).out : 0, left = span(i) - t;
   if (t >= side && left > Math.max(exit, go ? 0.4 : 0)) return false;
   if (page.width !== w || page.height !== h) { page.width = w; page.height = h; }
-  const c = page.getContext("2d"), src = pic ? img : v, sw = pic ? img.naturalWidth : v.videoWidth, sh = pic ? img.naturalHeight : v.videoHeight, b = placed(i.fx, w, h, sw, sh, i.zoom ? 1 + ZOOM * Math.min(1, t / span(i)) : 1), bg = $("#ebg"), soft = "filter" in c, tone = cssFilter(i.fx);
-  c.fillStyle = i.fx?.bg || "#000"; c.fillRect(0, 0, w, h);
-  if (!i.fx?.bg && bg.naturalWidth && !covers(b, w, h)) { const f = Math.max(w / bg.naturalWidth, h / bg.naturalHeight) * 1.15, bw = bg.naturalWidth * f, bh = bg.naturalHeight * f; if (soft) c.filter = `${tone} blur(${Math.round(w * 0.03)}px) brightness(.65)`; c.drawImage(bg, (w - bw) / 2, (h - bh) / 2, bw, bh); }
-  if (soft) c.filter = tone || "none"; flipped(c, i.fx?.mi, b, () => c.drawImage(src, b.x, b.y, b.w, b.h)); if (soft) c.filter = "none"; card(c);
+  const c = page.getContext("2d"); whole(c, w, h, i, t, pic, card, R);
   if (go && left <= Math.max(exit, 0.4)) { if (held.width !== w || held.height !== h) { held.width = w; held.height = h; } held.getContext("2d").drawImage(page, 0, 0); held.dataset.id = its[k + 1].id; }
   if (t < side) drawJoin(g, w, h, come.k, false, t / side, page, held); else if (left < exit) drawJoin(g, w, h, go.k, true, 1 - left / exit, page, page); else return false;
   return true;
@@ -443,14 +461,15 @@ async function getRender(pid) {
 async function run(pid, quality) {
   K.get(pid)?.ctrl?.abort(); K.delete(pid); // yenisi hazırlanıyor, eskisinin kaydı bırakılır
   const p = S.projects.get(pid);
-  await needClips([...projectItems(pid).map((i) => i.clip_id), ...vals("sounds").filter((s) => s.project_id === pid).map((s) => s.clip_id), ...["intro", "outro", "intro_ses", "outro_ses"].map((k) => p[k] || S.ends.get(k)?.clip_id).filter(Boolean)]);
+  await needClips([...projectItems(pid).map((i) => i.clip_id), ...vals("sounds").filter((s) => s.project_id === pid).map((s) => s.clip_id), ...vals("layers").filter((l) => l.project_id === pid && l.clip_id).map((l) => l.clip_id), ...["intro", "outro", "intro_ses", "outro_ses"].map((k) => p[k] || S.ends.get(k)?.clip_id).filter(Boolean)]);
   const its = withEnds(pid), stamp = stampOf(p);
   const own = new Map(await Promise.all([...new Set(its.map(clipOf))].filter(isMedia).map(async (c) => [c.id, { ...c, ...(await openMedia(c.playback)) }])));
   const sounds = await Promise.all(mixOf(pid).filter((m) => m.end > m.start && m.volume > 0).map(async (m) => ({ ...m, clip: { ...m.clip, ...(await openMedia(m.clip.playback)) } })));
+  const layers = await Promise.all(layersOf(pid, its).filter((l) => l.len > 0.02).map(async (l) => (isMedia(l.clip) ? { ...l, clip: { ...l.clip, ...(await openMedia(l.clip.playback)) } } : l)));
   const cards = await Promise.all(its.map(async (i) => { const c = cardOf(p, i); return c.on ? { ...ready4(c, i), img: await logo(S.streamers.get(clipOf(i).streamer_id)?.avatar) } : null; }));
   Object.assign(J, { pid, ctrl: new AbortController(), part: 0, step: "başlıyor" }); stop(); render();
   try {
-    const r = await makeVideo({ name: pid + ".mp4", format: p.format, fade: p.fade, level: p.level, quality, sounds, signal: J.ctrl.signal, onProgress: (x) => { Object.assign(J, x); render(); },
+    const r = await makeVideo({ name: pid + ".mp4", format: p.format, fade: p.fade, level: p.level, quality, sounds, layers, signal: J.ctrl.signal, onProgress: (x) => { Object.assign(J, x); render(); },
       items: its.map((i, k) => ({ clip: own.get(i.clip_id) || clipOf(i), start_s: i.start_s, end_s: Math.min(i.end_s, clipOf(i).duration), volume: i.volume, card: cards[k], zoom: i.zoom, fx: i.fx, join: joinOf(p, its, k) })) });
     const meta = { duration: r.duration, stamp, chapters: r.chapters.map((c, k) => ({ at: c.at, title: its[k].end ? ENDS[its[k].id] : c.clip.title, name: isMedia(c.clip) ? "" : streamerName(c.clip), slug: S.streamers.get(c.clip.streamer_id)?.slug })) };
     if (ready.get(pid)) URL.revokeObjectURL(ready.get(pid).url);
@@ -561,7 +580,7 @@ function joinSheet(id) {
     if (whole) { patch("projects", pid, { trans: t ? { all: t } : null }); for (const i of projectItems(pid)) if (i.trans) patch("items", i.id, { trans: null }); }
     else { const v = t || (proj().trans?.all ? { k: "yok" } : null); if (B.end) { const { outro, ...rest } = proj().trans || {}, next = v ? { ...rest, outro: v } : rest; patch("projects", pid, { trans: Object.keys(next).length ? next : null }); } else patch("items", id, { trans: v }); }
     note(pid, t ? `${whole ? "bütün aralara" : "klipler arasına"} “${joinName(t)}” geçişi koydu` : whole ? "bütün geçişleri kaldırdı" : "bir geçişi kaldırdı");
-    mixer.unlock(mixOf(pid)); await closeSheet();
+    unlock(); await closeSheet();
     if (t && E.pid === pid) { const at = total(all().slice(0, k)); playFrom(Math.max(0, at - 1.5), at + s + 1); } // sonucu hemen göster
   };
 }
@@ -644,7 +663,7 @@ const setTrim = (f, v) => {
 // Sıradakiyle arasına girecek parçanın sırası
 const after = (i) => { const its = items(), nx = its[its.findIndex((x) => x.id === i.id) + 1]?.pos; return nx === undefined ? i.pos + 1 : (i.pos + nx) / 2; };
 export const actions = {
-  undo: () => { const u = U.pop(); stop(); if (!u) return; for (const id of u.made || []) if (S.items.has(id)) del("items", id); for (const i of u.gone || []) if (!S.items.has(i.id)) add("items", i); for (const [t, id, old] of u) if (S[t].has(id)) patch(t, id, old); render(); toast("Son değişiklik geri alındı"); },
+  undo: () => { const u = U.pop(); stop(); if (!u) return; for (const [t, id] of u.made || []) if (S[t].has(id)) del(t, id); for (const [t, r] of u.gone || []) if (!S[t].has(r.id)) add(t, r); for (const [t, id, old] of u) if (S[t].has(id)) patch(t, id, old); render(); toast("Son değişiklik geri alındı"); },
   shape: () => { E.shape = !E.shape; render(); },
   format: (d) => { E.shape = false; if (S.projects.get(E.pid).format !== d.f) { change("projects", E.pid, { format: d.f }); note(E.pid, `ekran biçimini ${d.f} yaptı`); } render(); },
   tool: (d) => { E.tool = d.n; stop(); },
@@ -667,13 +686,13 @@ export const actions = {
   },
   cardSheet, joinSheet: (d) => joinSheet(d.id),
   more: () => { E.more = !E.more; render(); }, endSheet: (d) => endSheet(d.n), endSound: (d) => endSoundSheet(d.n), addSound: () => soundSheet(),
-  sound: (d) => { stop(); E.sel = null; E.snd = E.snd === d.id ? null : d.id; render(); if (E.snd) setTimeout(toPart, 50, "#esound"); },
+  sound: (d) => { stop(); E.sel = null; E.lay = null; E.snd = E.snd === d.id ? null : d.id; render(); if (E.snd) setTimeout(toPart, 50, "#esound"); },
   soundAt: (d) => soundMove(mixOf(E.pid).find((m) => m.id === E.snd).at + +d.n), soundHere: () => soundMove(head(), 0),
   soundHear: () => { const m = mixOf(E.pid).find((x) => x.id === E.snd); if (E.playing) stop(); else playFrom(m.at); },
   soundTrim: (d) => { const s = snd(); change("sounds", s.id, { [d.f]: Math.round(cutTo(s, d.f, s[d.f] + +d.n) * 100) / 100 }, 250); },
-  soundDrop: () => { const s = snd(), t = S.clips.get(s.clip_id)?.title; del("sounds", s.id); note(E.pid, `“${t}” sesini çıkardı`); toast("Ses çıkarıldı", "Geri al", () => add("sounds", s)); },
-  select: (d) => { const its = all(), k = its.findIndex((i) => i.id === d.id); if (k < 0) return; E.snd = null; E.sel = its[k].end || E.sel === d.id ? null : d.id; E.solo = !!E.sel; stop(); show(k, { play: false }); if (E.sel) setTimeout(toPart, 50, "#eitems .item.sel"); },
-  playAll: () => { if (E.playing) return stop(); if (!all().length) return; const its = all(), k = Math.max(0, its.findIndex((i) => i.id === (E.sel || E.want))), i = its[k], t = local(i), same = clipOf(i)?.kind === "image" || E.src === clipOf(i)?.playback; E.solo = !!E.sel; mixer.unlock(mixOf(E.pid)); began(); show(k, { play: true, at: same && E.want === i?.id && t > 0 && t < span(i) - 0.2 ? t : null }); },
+  soundDrop: () => { const s = snd(), t = S.clips.get(s.clip_id)?.title; del("sounds", s.id); step([], [], [["sounds", s]]); note(E.pid, `“${t}” sesini çıkardı`); toast("Ses çıkarıldı", "Geri al", () => { if (!S.sounds.has(s.id)) add("sounds", s); }); },
+  select: (d) => { const its = all(), k = its.findIndex((i) => i.id === d.id); if (k < 0) return; E.snd = null; E.lay = null; E.sel = its[k].end || E.sel === d.id ? null : d.id; E.solo = !!E.sel; stop(); show(k, { play: false }); if (E.sel) setTimeout(toPart, 50, "#eitems .item.sel"); },
+  playAll: () => { if (E.playing) return stop(); if (!all().length) return; const its = all(), k = Math.max(0, its.findIndex((i) => i.id === (E.sel || E.want))), i = its[k], t = local(i), same = clipOf(i)?.kind === "image" || E.src === clipOf(i)?.playback; E.solo = !!E.sel; unlock(); began(); show(k, { play: true, at: same && E.want === i?.id && t > 0 && t < span(i) - 0.2 ? t : null }); },
   nudge: (d) => setTrim(d.f, cur()[d.f] + +d.n), here: (d) => setTrim(d.f, vid().currentTime),
   full: () => { change("items", E.sel, { start_s: 0, end_s: clipOf(cur()).duration }); },
   split: async () => {
@@ -683,9 +702,9 @@ export const actions = {
   },
   twin: async () => { const i = cur(), id = uid(); if (!(await add("items", { ...i, id, pos: after(i), added_by: S.me }))) return; step([], [id]); toast("Kopyalandı"); },
   move: (d) => { const k = items().findIndex((i) => i.id === E.sel); moveTo(E.sel, k + +d.n); },
-  drop: () => { const i = cur(), t = clipOf(i)?.title; del("items", i.id); step([], [], [i]); note(E.pid, `“${t}” klibini çıkardı`); toast("Klip çıkarıldı", "Geri al", () => add("items", i)); },
+  drop: () => { const i = cur(), t = clipOf(i)?.title; del("items", i.id); step([], [], [i]); note(E.pid, `“${t}” klibini çıkardı`); toast("Klip çıkarıldı", "Geri al", () => { if (!S.items.has(i.id)) add("items", i); }); },
   stay: (d) => { const i = cur(); change("items", i.id, { end_s: Math.min(60, Math.max(1, i.end_s + +d.n)) }, 300); },
-  replay: () => { const k = all().findIndex((i) => i.id === E.sel); if (k < 0) return; E.solo = true; mixer.unlock(mixOf(E.pid)); began(); show(k, { play: true }); },
+  replay: () => { const k = all().findIndex((i) => i.id === E.sel); if (k < 0) return; E.solo = true; unlock(); began(); show(k, { play: true }); },
   addMedia: () => mediaSheet(),
   addLink: () => {
     sheet("Kick bağlantısıyla ekle", `<form id="al" class="stack"><input type="text" name="u" placeholder="https://kick.com/…/clips/clip_…" aria-label="Klip bağlantısı" autocomplete="off" required><button class="btn main wide">Ekle</button></form>`);
@@ -694,7 +713,7 @@ export const actions = {
   projectMenu: () => {
     const p = S.projects.get(E.pid);
     sheet(p.name, `<button class="btn wide" id="pc">${icon("copy")} Projenin kopyasını çıkar</button><button class="btn bad wide" id="pd">${icon("trash")} Projeyi sil</button>`);
-    $("#pc").onclick = async () => { const its = projectItems(p.id); await closeSheet(); const heard = vals("sounds").filter((s) => s.project_id === p.id), q = await newProject(p.name + " kopya"); if (!q) return; if (its.length) await backend.insert("items", its.map((i) => ({ ...i, id: uid(), project_id: q.id }))); patch("projects", q.id, { format: p.format, card: p.card, fade: p.fade, level: p.level, intro: p.intro || null, outro: p.outro || null, intro_ses: p.intro_ses || null, outro_ses: p.outro_ses || null, ses: p.ses || null, trans: p.trans || null }); if (heard.length) await backend.insert("sounds", heard.map((s) => ({ ...s, id: uid(), project_id: q.id }))); location.hash = "#/proje/" + q.id; };
+    $("#pc").onclick = async () => { const its = projectItems(p.id); await closeSheet(); const heard = vals("sounds").filter((s) => s.project_id === p.id), tops = vals("layers").filter((l) => l.project_id === p.id), q = await newProject(p.name + " kopya"); if (!q) return; if (its.length) await backend.insert("items", its.map((i) => ({ ...i, id: uid(), project_id: q.id }))); patch("projects", q.id, { format: p.format, card: p.card, fade: p.fade, level: p.level, intro: p.intro || null, outro: p.outro || null, intro_ses: p.intro_ses || null, outro_ses: p.outro_ses || null, ses: p.ses || null, trans: p.trans || null }); if (heard.length) await backend.insert("sounds", heard.map((s) => ({ ...s, id: uid(), project_id: q.id }))); if (tops.length) await backend.insert("layers", tops.map((l) => ({ ...l, id: uid(), project_id: q.id }))); location.hash = "#/proje/" + q.id; };
     $("#pd").onclick = () => confirmSheet("Proje silinsin mi?", `“${p.name}” herkes için silinir. Drive'daki videosu ve yalnızca bu projede kullanılan kendi medyan da kalıcı olarak silinir. Bu geri alınamaz. Kick klipleri ve favoriler durur.`, "Projeyi sil", () => { location.hash = "#/projeler"; delProject(p.id); });
   },
   makeSheet: () => {
@@ -710,5 +729,6 @@ export const actions = {
     $("#mk").onclick = async (e) => { const f = e.target.closest("[data-f]"), k = e.target.closest("[data-q]"); if (f) x.format = f.dataset.f; else if (k) q = k.dataset.q; else if (e.target.closest("[data-keep]")) { keep(); await closeSheet(); return toast("Ayarlar kaydedildi"); } else if (e.target.closest("[data-go]")) { keep(); await closeSheet(); return run(E.pid, q); } else return; go(); };
     $("#mk").onchange = (e) => { x[e.target.dataset.t] = e.target.checked; go(); };
   },
+  ...layerActions,
   cancelJob: () => J.ctrl?.abort(), result: () => result(E.pid), getRender: () => getRender(E.pid), saveRender: (d) => saveRender(d.id), ytSheet: (d) => ytSheet(d.id),
 };

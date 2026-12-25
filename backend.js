@@ -14,7 +14,7 @@ async function patient(input, init = {}) {
   try { const r = await fetch(input, { ...init, signal: c.signal }), body = [204, 205, 304].includes(r.status) ? null : await r.arrayBuffer(); return new Response(body, { status: r.status, statusText: r.statusText, headers: r.headers }); }
   finally { clearTimeout(t); init.signal?.removeEventListener("abort", stop); }
 }
-export const TABLES = ["people", "settings", "streamers", "roles", "lists", "favs", "projects", "items", "activity", "videos", "renders", "rooms", "hidden", "ends", "sounds", "packs"];
+export const TABLES = ["people", "settings", "streamers", "roles", "lists", "favs", "projects", "items", "activity", "videos", "renders", "rooms", "hidden", "ends", "sounds", "packs", "layers"];
 
 export const backend = isLocal ? await localBackend() : await supabaseBackend();
 // Profil doğrudan bu cihazdan sorulur; klip toplayan sunucunun sırasını beklemez. Olmazsa sunucudan istenir.
