@@ -2,7 +2,7 @@ import { backend, isLocal } from "./backend.js";
 import { addDays, dayOf, dayStart } from "./kick.js";
 import * as editor from "./editor.js";
 import { packPicks, packsSheet } from "./kutuphane.js";
-import { addRoomFav, hide, isRoomList, roomEmoji, roomLabel, roomListId, S, KEEPS, activeStreamers, add, addClips, addFav, clipFavs, connect, del, favChoice, isOn, listFavs, liveFav, meP, needClips, newProject, patch, projectItems, projects, render, setPaint, setTarget, span, streamer, streamerName, target, total, vals, withEnds } from "./state.js";
+import { addRoomFav, hide, isRoomList, roomEmoji, roomLabel, roomListId, S, KEEPS, activeStreamers, add, addClips, addFav, clipFavs, connect, del, favChoice, isOn, listFavs, liveFav, meP, needClips, newProject, patch, peopleIn, projectItems, projects, render, setPaint, setTarget, span, streamer, streamerName, target, total, vals, withEnds, workingOn } from "./state.js";
 import { $, ago, clock, closeSheet, count, dayName, esc, face, icon, left, mascot, mb, oops, sheet, sheetOpen, shortDay, store, time, toast, uid, weekday } from "./ui.js";
 import { attach, detach } from "./player.js";
 import { addMedia } from "./media.js";
@@ -189,6 +189,7 @@ const quietly = (load) => { let on = false; return async () => { if (on || !watc
 const freshKick = quietly(loadKick), freshPosts = quietly(loadPosts);
 setInterval(freshKick, 120000);
 setInterval(freshPosts, 30000);
+setInterval(() => { if (S.ready && !document.hidden) render(); }, 60000); // "kim hangi projede" eskimesin
 // Karakter adları arkada, Kick'i yormadan sekizer sekizer aranır; hepsine bakılınca saatte bir yoklanır.
 let namesAt = Date.now() + 15000;
 setInterval(async () => {
@@ -364,7 +365,7 @@ function drawFavs(ctx) {
 function drawProjects() {
   const ps = projects();
   part("projs", ps.length ? `<div class="cards big">${ps.map((p) => {
-    const its = projectItems(p.id), here = Object.keys(S.presence).filter((u) => S.presence[u].includes(p.id));
+    const its = projectItems(p.id), here = peopleIn(p.id);
     return `<a class="box" href="#/proje/${p.id}"><div class="strip">${its.slice(0, 5).map((i) => `<img src="${esc(S.clips.get(i.clip_id)?.thumb)}" alt="" loading="lazy">`).join("")}</div><div class="row"><h3 class="grow">${esc(p.name)}</h3><span class="faces">${here.map((u) => face(S.people.get(u), true)).join("")}</span></div><p class="small dim num">${its.length} klip, ${time(its.length ? total(withEnds(p.id)) : 0)} · ${esc(S.people.get(p.owner)?.name)} · ${ago(p.updated)}</p></a>`; }).join("")}</div>`
     : `<div class="empty">${mascot()}<b>Henüz proje yok</b><p>Proje, kliplerin arka arkaya dizildiği yerdir. Ekipteki herkes aynı projeyi canlı görür ve düzenler.</p><button class="btn main" data-a="createProject">İlk projeyi oluştur</button></div>`);
 }
@@ -432,7 +433,7 @@ function drawTeam() {
     <div class="row">${face(me, true)}<div class="grow"><b>${esc(me?.name)}</b><p class="small dim">Bu cihazda açık olan kişi</p></div></div>
     <button class="btn main wide" data-a="invite">${icon("team")} Arkadaşını çağır</button>
     ${installer ? `<button class="btn wide" data-a="install">${icon("save")} Uygulama olarak kur</button>` : ""}
-    <div><div class="dayhead"><h2>Kişiler</h2></div><div class="stack" style="gap:8px">${vals("people").filter((p) => p.status !== "blocked").sort((a, b) => a.created - b.created).map((p) => { const at = (S.presence[p.id] || []).map((x) => S.projects.get(x)?.name).filter(Boolean)[0]; return `<div class="pick">${face(p, isOn(p.id))}<div style="flex:1;min-width:0"><b>${esc(p.name)}</b><p class="small dim cut">${isOn(p.id) ? (at ? esc(at) + " projesinde" : "Çevrimiçi") : "Çevrimdışı"}</p></div></div>`; }).join("")}</div></div>
+    <div><div class="dayhead"><h2>Kişiler</h2></div><div class="stack" style="gap:8px">${vals("people").filter((p) => p.status !== "blocked").sort((a, b) => a.created - b.created).map((p) => { const at = S.projects.get(workingOn(p.id)[0])?.name; return `<div class="pick">${face(p, isOn(p.id))}<div style="flex:1;min-width:0"><b>${esc(p.name)}</b><p class="small dim cut">${isOn(p.id) ? (at ? esc(at) + " projesinde" : "Çevrimiçi") : "Çevrimdışı"}</p></div></div>`; }).join("")}</div></div>
     <div><div class="dayhead"><h2>Discord</h2></div>${S.rooms.size ? `<button class="pick" data-a="dcOpen"><span style="color:#7d8bff;padding-left:8px">${icon("chat")}</span><span style="flex:1;min-width:0"><b>${S.rooms.size} oda izleniyor</b><br><span class="small dim cut" style="display:block">${esc(roomList().map((r) => "#" + roomLabel(r.name)).join(", "))}</span></span></button>` : `<p class="dim">Henüz oda seçilmedi. Yönetici odaları yönetim panelinden seçince atılan klipler Klipler sayfasında görünür.</p>`}</div>
     <div><div class="dayhead"><h2>YouTube</h2></div><button class="pick" data-a="ytSetup"><span style="color:var(--heart);padding-left:8px">${icon("yt")}</span><span style="flex:1"><b>${yt ? "Doğrudan yükleme açık" : "Doğrudan yüklemeyi aç"}</b><br><span class="small dim">${yt ? "Yükleyen kişi kendi YouTube hesabını seçer." : "Bir kez Google istemci kimliği girilir."}</span></span></button></div>
     <div><div class="dayhead"><h2>Yönetim</h2></div><button class="pick" data-a="panelOpen"><span style="color:var(--heart);padding-left:8px">${icon("team")}</span><span style="flex:1"><b>Yönetim paneli</b><br><span class="small dim">Yöneticiler şifreyle açar, telefonuna kurar.</span></span></button></div>

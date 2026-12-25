@@ -2,7 +2,7 @@
 import { confirmSheet, part } from "./app.js";
 import { FORMATS, LOOKS, cleanFx, clocked, covers, cssFilter, flipped, placed, ratio, srcAt } from "./arac.js";
 import { SECS, TEMPLATES, cardOf, drawCard, fontReady, hueOf, logo } from "./cards.js";
-import { S, add, addClips, del, delProject, endClip, endSound, isMedia, joinOf, mixOf, needClips, newProject, note, ownVolume, layersOf, patch, projectItems, render, roomLabel, setTarget, span, streamerName, total, vals, withEnds } from "./state.js";
+import { S, add, addClips, del, delProject, endClip, endSound, isMedia, joinOf, mixOf, needClips, newProject, note, ownVolume, layersOf, patch, peopleIn, projectItems, render, roomLabel, setTarget, span, streamerName, total, vals, withEnds } from "./state.js";
 import { backend } from "./backend.js";
 import { auth, fileUrl, keep, sweep } from "./drive.js";
 import { JOINS, drawJoin, joinTimes } from "./gecis.js";
@@ -55,7 +55,7 @@ function draw(id) {
   if (!p) { $("main").innerHTML = `<div class="empty"><b>Bu proje artık yok</b><a class="btn" href="#/projeler">Projelere dön</a></div>`; return; }
   const n = $("#pname"); if (!n) return;
   if (document.activeElement !== n && n.value !== p.name) n.value = p.name;
-  part("here", Object.keys(S.presence).filter((u) => u !== S.me && S.presence[u].includes(id)).map((u) => face(S.people.get(u), true)).join(""));
+  part("here", peopleIn(id).filter((u) => u !== S.me).map((u) => face(S.people.get(u), true)).join(""));
   const its = items(), every = all(), sum = total(every);
   if (E.hold) return; // parmak kaydırıcıdayken listeyi yenileme
   if (E.sel && !S.items.has(E.sel)) E.sel = null;

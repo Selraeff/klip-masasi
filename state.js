@@ -121,6 +121,13 @@ export async function delProject(id) {
 export const vals = (t) => [...S[t].values()];
 export const meP = () => S.people.get(S.me);
 export const isOn = (pid) => pid in S.presence;
+/** Çevrimiçi kişinin uğraştığı projeler: sayfası açık olan; açık proje yoksa son 10 dakikada bir şey yaptığı (Klipler sayfasından ekleyenler için). */
+export function workingOn(who) {
+  const open = (S.presence[who] || []).filter((id) => S.projects.has(id)); if (open.length || !isOn(who)) return open;
+  const last = vals("activity").reduce((a, b) => (b.person_id === who && b.at > (a?.at ?? Date.now() - 600000) ? b : a), null);
+  return last && S.projects.has(last.project_id) ? [last.project_id] : [];
+}
+export const peopleIn = (pid) => Object.keys(S.presence).filter((who) => workingOn(who).includes(pid));
 export const streamer = (c) => S.streamers.get(c?.streamer_id);
 export const isMedia = (c) => !!c?.kind && c.kind !== "kick"; // kullanıcının kendi videosu veya görseli
 // Discord oda adlarının başındaki ve sonundaki süsler: "💬genel-sohbet" -> "genel-sohbet"
