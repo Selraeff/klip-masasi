@@ -168,7 +168,7 @@ export async function makeVideo({ name, items, format, fade, level, quality, onP
     let next = load(items[0]);
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
-      onProgress({ part: done / total, step: `${i + 1}/${items.length} klip` });
+      onProgress({ part: done / total, step: `${i + 1}/${items.length} parça` });
       const { blob, at, picture, base: zero } = await next;
       next = load(items[i + 1]); // sıradakini şimdiden indir
       stop();
@@ -195,7 +195,7 @@ export async function makeVideo({ name, items, format, fade, level, quality, onP
       const push = async () => {
         await video.add(frame / fps, 1 / fps);
         frame++; n++;
-        if (n % 15 === 0) onProgress({ part: (done + n / fps) / total, step: `${i + 1}/${items.length} klip` });
+        if (n % 15 === 0) onProgress({ part: (done + n / fps) / total, step: `${i + 1}/${items.length} parça` });
       };
       if (picture) {
         await audio.add(new AudioBuffer({ length: sound, numberOfChannels: 2, sampleRate: RATE }));

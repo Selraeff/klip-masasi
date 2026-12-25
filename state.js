@@ -18,6 +18,7 @@ function dropLocal(table, id) {
   S[table].delete(id);
 }
 
+const ownEnds = (p) => [p.intro, p.outro].filter(Boolean); // yalnızca bu projeye seçilenler
 const wanted = new Set();
 let fetching = null;
 export function needClips(ids) {
@@ -38,7 +39,7 @@ export function needClips(ids) {
 export async function loadAll() {
   const all = await Promise.all(TABLES.map((t) => backend.list(t, t === "activity" ? [["at", "gte", Date.now() - 14 * 86400000]] : [])));
   TABLES.forEach((t, i) => (S[t] = new Map(all[i].map((r) => [r.id, r]))));
-  await needClips([...S.favs.values(), ...S.items.values()].map((r) => r.clip_id));
+  await needClips([...[...S.favs.values(), ...S.items.values(), ...S.ends.values()].map((r) => r.clip_id), ...[...S.projects.values()].flatMap(ownEnds)]);
   S.ready = true;
   render();
 }
@@ -54,7 +55,8 @@ function onChange({ table, type, row }) {
       if (clash) { clearTimeout(h.t); h.t = setTimeout(() => refetch(table, row.id), 1800); } // son sözü sunucu söylesin
     }
     S[table].set(row.id, row);
-    if (row.clip_id) needClips([row.clip_id]).catch(oops);
+    const ids = table === "projects" ? ownEnds(row) : row.clip_id ? [row.clip_id] : [];
+    if (ids.length) needClips(ids).catch(oops);
   }
   render();
 }
@@ -127,6 +129,10 @@ export const liveFav = (f) => !f.expires || f.expires > Date.now();
 export const listFavs = (id) => vals("favs").filter((f) => f.list_id === id && liveFav(f) && S.clips.has(f.clip_id) && !S.hidden.has(f.clip_id));
 export const clipFavs = (cid) => vals("favs").filter((f) => f.clip_id === cid && liveFav(f));
 export const projectItems = (pid) => vals("items").filter((i) => i.project_id === pid).sort((a, b) => a.pos - b.pos || (a.id < b.id ? -1 : 1));
+/** Projenin introsu ya da outrosu: projeye özel seçilmişse o, yoksa yönetim panelindeki ortak olan. Projenin parçalarına yazılmaz. */
+export const endClip = (p, which) => S.clips.get(p?.[which] || S.ends.get(which)?.clip_id);
+const endItem = (p, which) => { const c = endClip(p, which); return c && { id: which, end: true, project_id: p.id, clip_id: c.id, start_s: 0, end_s: c.kind === "image" ? 5 : c.duration, volume: 1, note: "", card: { on: false }, zoom: false }; };
+export const withEnds = (pid) => { const p = S.projects.get(pid); return p ? [endItem(p, "intro"), ...projectItems(pid), endItem(p, "outro")].filter(Boolean) : []; };
 export const span = (i) => i.end_s - i.start_s;
 export const total = (items) => items.reduce((s, i) => s + span(i), 0);
 export const projects = () => vals("projects").sort((a, b) => b.updated - a.updated);

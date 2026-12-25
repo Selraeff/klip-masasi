@@ -1,7 +1,7 @@
 import { backend, isLocal } from "./backend.js";
 import { addDays, dayOf, dayStart } from "./kick.js";
 import * as editor from "./editor.js";
-import { addRoomFav, hide, isRoomList, roomEmoji, roomLabel, roomListId, S, KEEPS, activeStreamers, add, addClips, addFav, clipFavs, connect, del, favChoice, isOn, listFavs, liveFav, meP, needClips, newProject, patch, projectItems, projects, render, setPaint, setTarget, span, streamer, streamerName, target, total, vals } from "./state.js";
+import { addRoomFav, hide, isRoomList, roomEmoji, roomLabel, roomListId, S, KEEPS, activeStreamers, add, addClips, addFav, clipFavs, connect, del, favChoice, isOn, listFavs, liveFav, meP, needClips, newProject, patch, projectItems, projects, render, setPaint, setTarget, span, streamer, streamerName, target, total, vals, withEnds } from "./state.js";
 import { $, ago, clock, closeSheet, count, dayName, esc, face, icon, left, mascot, mb, oops, sheet, sheetOpen, shortDay, store, time, toast, uid, weekday } from "./ui.js";
 import { attach, detach } from "./player.js";
 import { addMedia } from "./media.js";
@@ -60,7 +60,7 @@ function paint() {
   if (fresh) v.enter?.(id);
   backend.lookAt(page === "proje" ? id : null);
   const p = ["klipler", "liste", "kisi"].includes(page) ? target() : null, items = p ? projectItems(p.id) : [];
-  part("dock", editor.jobBar(page === "proje" && id) || (p ? `<div class="dock"><a class="grow cut" href="#/proje/${p.id}"><b>${esc(p.name)}</b><br><span class="small num">${items.length} klip, ${time(total(items))}</span></a><button class="ico" data-a="pickProject" aria-label="Projeyi değiştir">${icon("down")}</button><a class="btn sun" href="#/proje/${p.id}">Aç</a></div>` : ""));
+  part("dock", editor.jobBar(page === "proje" && id) || (p ? `<div class="dock"><a class="grow cut" href="#/proje/${p.id}"><b>${esc(p.name)}</b><br><span class="small num">${items.length} klip, ${time(items.length ? total(withEnds(p.id)) : 0)}</span></a><button class="ico" data-a="pickProject" aria-label="Projeyi değiştir">${icon("down")}</button><a class="btn sun" href="#/proje/${p.id}">Aç</a></div>` : ""));
   refreshSheet?.();
 }
 setPaint(paint);
@@ -212,7 +212,7 @@ const roleList = () => vals("roles").sort((a, b) => a.created - b.created);
 const roleSet = () => { const on = [...V.roles].map((id) => S.roles.get(id)).filter(Boolean); return on.length ? new Set(on.flatMap((r) => r.streamers)) : null; };
 function filtered() {
   const role = roleSet(), [a, b] = V.len ? V.len.split("-").map(Number) : [0, 1e9];
-  const used = V.hideUsed ? new Set(vals("items").map((i) => i.clip_id)) : null;
+  const here = target()?.id, used = V.hideUsed ? new Set(vals("items").filter((i) => !here || i.project_id === here).map((i) => i.clip_id)) : null; // başka projede olan klip bu projeye de eklenebilsin
   const posted = clipPosts(), at = (c) => posted.get(c.id)?.at ?? c.created, inRooms = new Map();
   for (const p of roomPosts()) if (p.clip_id) inRooms.set(p.clip_id, [...(inRooms.get(p.clip_id) || []), S.rooms.get(p.room_id).name]);
   const rows = search(baseClips().filter((c) => (V.sts.size ? V.sts.has(c.streamer_id) : !role || role.has(c.streamer_id))
@@ -235,7 +235,7 @@ const goneBtn = (id, title) => `<button class="gone" data-a="gone" data-id="${es
 export function card(c, ctx = "", top = "", post = null) {
   const many = V.from !== V.to || ctx, at = post?.at ?? favTime(c, ctx);
   return `<article class="clip ${top ? "top" : ""} ${seen.has(c.id) ? "seen" : ""}"><div class="pic"><button class="thumb" data-a="watch" data-id="${c.id}" data-ctx="${ctx}" aria-label="${esc(c.title)} klibini izle"><img src="${esc(c.thumb)}" alt="" loading="lazy">${c.mature ? '<span class="tag m">18+</span>' : ""}<span class="tag">${time(c.duration)}</span>${top ? `<span class="crown">${top}</span>` : ""}</button>${ctx ? "" : goneBtn(c.id, c.title)}</div>
-    <div class="txt"><h3>${esc(c.title)}</h3><p class="meta cut"><b>${esc(streamerName(c))}</b></p><p class="meta cut"><span class="views">${count(c.views)} izlenme</span> · ${many ? dayName(dayOf(at)) + " " : ""}${clock(at)}</p>${post ? `<p class="meta cut">#${esc(roomShort(S.rooms.get(post.room_id)?.name))} · ${esc(post.author)}</p>` : c.source ? `<p class="meta cut">#${esc(roomShort(c.source.slice(1)))}</p>` : ""}</div><div class="acts">${heart(c)}<button class="round add ${inTarget(c.id) ? "on" : ""}" data-a="toProject" data-id="${c.id}" aria-label="${inTarget(c.id) ? "Projede var" : "Projeye ekle"}">${icon(inTarget(c.id) ? "check" : "plus")}</button></div></article>`;
+    <div class="txt"><h3>${esc(c.title)}</h3><p class="meta cut"><b>${esc(streamerName(c))}</b></p><p class="meta cut"><span class="views">${count(c.views)} izlenme</span> · ${many ? dayName(dayOf(at)) + " " : ""}${clock(at)}</p>${post ? `<p class="meta cut">#${esc(roomShort(S.rooms.get(post.room_id)?.name))} · ${esc(post.author)}</p>` : c.source ? `<p class="meta cut">#${esc(roomShort(c.source.slice(1)))}</p>` : ""}</div><div class="acts">${heart(c)}<button class="round add ${inTarget(c.id) ? "on" : ""}" data-a="toProject" data-id="${c.id}" aria-label="${inTarget(c.id) ? "Projede var, yine ya da başka projeye ekle" : "Projeye ekle"}">${icon(inTarget(c.id) ? "check" : "plus")}</button></div></article>`;
 }
 const weekStart = (d) => addDays(d, -((new Date(d + "T00:00:00Z").getUTCDay() + 6) % 7));
 const RANGES = () => { const t = today(), w = weekStart(t); return [["Bugün", t, t], ["Dün", addDays(t, -1), addDays(t, -1)], ["Bu hafta", w, t], ["Geçen hafta", addDays(w, -7), addDays(w, -1)], ["Son 30 gün", addDays(t, -29), t]]; };
@@ -364,7 +364,7 @@ function drawProjects() {
   const ps = projects();
   part("projs", ps.length ? `<div class="cards big">${ps.map((p) => {
     const its = projectItems(p.id), here = Object.keys(S.presence).filter((u) => S.presence[u].includes(p.id));
-    return `<a class="box" href="#/proje/${p.id}"><div class="strip">${its.slice(0, 5).map((i) => `<img src="${esc(S.clips.get(i.clip_id)?.thumb)}" alt="" loading="lazy">`).join("")}</div><div class="row"><h3 class="grow">${esc(p.name)}</h3><span class="faces">${here.map((u) => face(S.people.get(u), true)).join("")}</span></div><p class="small dim num">${its.length} klip, ${time(total(its))} · ${esc(S.people.get(p.owner)?.name)} · ${ago(p.updated)}</p></a>`; }).join("")}</div>`
+    return `<a class="box" href="#/proje/${p.id}"><div class="strip">${its.slice(0, 5).map((i) => `<img src="${esc(S.clips.get(i.clip_id)?.thumb)}" alt="" loading="lazy">`).join("")}</div><div class="row"><h3 class="grow">${esc(p.name)}</h3><span class="faces">${here.map((u) => face(S.people.get(u), true)).join("")}</span></div><p class="small dim num">${its.length} klip, ${time(its.length ? total(withEnds(p.id)) : 0)} · ${esc(S.people.get(p.owner)?.name)} · ${ago(p.updated)}</p></a>`; }).join("")}</div>`
     : `<div class="empty">${mascot()}<b>Henüz proje yok</b><p>Proje, kliplerin arka arkaya dizildiği yerdir. Ekipteki herkes aynı projeyi canlı görür ve düzenler.</p><button class="btn main" data-a="createProject">İlk projeyi oluştur</button></div>`);
 }
 
@@ -447,7 +447,7 @@ function watch() {
     <div class="row"><img class="ava" src="${esc(streamer(c)?.avatar)}" alt=""><p class="grow small"><b>${esc(streamerName(c))}</b>${streamer(c)?.rp ? ` · ${esc(streamer(c).rp)}` : ""}<br><span class="dim">${dayName(dayOf(c.created))} ${clock(c.created)} · ${count(c.views)} izlenme${c.category ? " · " + esc(c.category) : ""}${c.creator ? " · klipleyen " + esc(c.creator) : ""}${c.source ? " · Discord #" + esc(roomLabel(c.source)) : ""}</span></p><a class="ico" href="https://kick.com/${esc(streamer(c)?.slug)}/clips/${c.id}" target="_blank" rel="noopener" aria-label="Kick'te aç">${icon("link")}</a></div>
     <div id="wact"></div><div class="two"><button class="btn" data-a="step" data-n="-1" ${W.i ? "" : "disabled"}>${icon("left")} Önceki</button><button class="btn" data-a="step" data-n="1" ${W.i < W.ids.length - 1 ? "" : "disabled"}>Sonraki ${icon("right")}</button></div>`,
     unlive);
-  live(() => { const el = $("#wact"); if (!el) return; const html = `<div class="row">${heart(c)}<button class="btn main" style="flex:1" data-a="toProject" data-id="${c.id}">${icon(inTarget(c.id) ? "check" : "plus")} ${inTarget(c.id) ? "Projede" : target() ? esc(target().name) + " projesine ekle" : "Projeye ekle"}</button></div>`; if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; } });
+  live(() => { const el = $("#wact"); if (!el) return; const html = `<div class="row">${heart(c)}<button class="btn main" style="flex:1" data-a="toProject" data-id="${c.id}">${icon(inTarget(c.id) ? "check" : "plus")} ${inTarget(c.id) ? "Projede var, yine ekle" : target() ? esc(target().name) + " projesine ekle" : "Projeye ekle"}</button></div>`; if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; } });
   attach($("#sheet video"), c.playback, () => $("#noplay")?.classList.remove("hide"));
 }
 
@@ -482,8 +482,9 @@ function favSheet(clipId, want = new Map(), kept = null) {
 
 function pickProject(clipIds = []) {
   const ps = projects(), suggest = `${dayName(clipIds.length ? dayOf(S.clips.get(clipIds[0]).created) : V.to)} klipleri`;
-  sheet(clipIds.length ? "Hangi projeye?" : "Proje seç", `<form class="row" id="np"><input type="text" name="n" maxlength="80" aria-label="Yeni proje adı" value="${esc(suggest)}"><button class="btn main">Oluştur</button></form>${ps.length ? `<div class="stack" style="gap:8px">${ps.map((p) => `<button class="pick" data-p="${p.id}" aria-pressed="${p.id === target()?.id}">${icon("film")}<span style="flex:1;min-width:0"><b class="cut" style="display:block">${esc(p.name)}</b><span class="small dim">${projectItems(p.id).length} klip</span></span><span class="mark">${icon("check")}</span></button>`).join("")}</div>` : ""}`);
-  const finish = async (id) => { await closeSheet(); setTarget(id); if (clipIds.length) { const n = await addClips(id, clipIds); if (n) toast(`${n} klip eklendi`, "Projeyi aç", () => (location.hash = "#/proje/" + id)); } };
+  const one = clipIds.length === 1 && clipIds[0], times = (pid) => (one ? projectItems(pid).filter((i) => i.clip_id === one).length : 0), has = one && inTarget(one);
+  sheet(clipIds.length ? "Hangi projeye?" : "Proje seç", `${has ? `<p class="small dim">Bu klip ${esc(target().name)} projesinde var. Aynı projeye yeniden ya da başka bir projeye ekleyebilirsin.</p>` : ""}<form class="row" id="np"><input type="text" name="n" maxlength="80" aria-label="Yeni proje adı" value="${esc(suggest)}"><button class="btn main">Oluştur</button></form>${ps.length ? `<div class="stack" style="gap:8px">${ps.map((p) => `<button class="pick" data-p="${p.id}" aria-pressed="${!clipIds.length && p.id === target()?.id}">${icon("film")}<span style="flex:1;min-width:0"><b class="cut" style="display:block">${esc(p.name)}</b><span class="small dim">${projectItems(p.id).length} klip${times(p.id) ? `, bu klip ${times(p.id) > 1 ? times(p.id) + " kez " : ""}içinde` : ""}</span></span>${clipIds.length ? icon("plus") : `<span class="mark">${icon("check")}</span>`}</button>`).join("")}</div>` : ""}`);
+  const finish = async (id) => { await closeSheet(); setTarget(id); if (clipIds.length) { const n = await addClips(id, clipIds); if (n) toast(one ? `${S.projects.get(id)?.name} projesine eklendi` : `${n} klip eklendi`, "Projeyi aç", () => (location.hash = "#/proje/" + id)); } };
   $("#np").onsubmit = async (e) => { e.preventDefault(); e.submitter.disabled = true; const p = await newProject(e.target.n.value); if (p) finish(p.id); };
   $("#sheet").querySelectorAll("[data-p]").forEach((b) => (b.onclick = () => finish(b.dataset.p)));
 }
@@ -585,7 +586,7 @@ function filters() {
   const roles = () => { const n = counts(baseClips()); return roleList().map((r) => `<button class="who" data-role="${r.id}" aria-pressed="${V.roles.has(r.id)}"><span class="ring" style="--c:${esc(r.color)}"><span class="duo">${r.streamers.slice(0, 2).map((x) => `<img src="${esc(S.streamers.get(x)?.avatar)}" alt="">`).join("")}</span><span class="n">${r.streamers.reduce((x, y) => x + (n[y] || 0), 0)}</span></span><span class="cut">${esc(r.name)}</span></button>`).join(""); };
   const draw = () => { $("#ff").innerHTML = `${S.roles.size ? `<div><b>Roller</b><div class="whos flow">${roles()}</div></div>` : ""}${S.rooms.size ? `<div><b>Nereden?</b><div style="height:8px"></div><div class="chips flow">${[["", "Hepsi", !V.kick && !V.rooms.size], ["kick", "Kick klipleri", V.kick], ...(S.rooms.size > 1 ? [["*", "Bütün odalar", V.rooms.size === S.rooms.size]] : []), ...roomList().map((r) => [r.id, "#" + roomLabel(r.name), V.rooms.has(r.id)])].map(([id, name, on]) => `<button class="chip" data-room="${id}" aria-pressed="${on}">${esc(name)}</button>`).join("")}</div></div>` : ""}<div><b>Sıralama</b><div style="height:8px"></div>${seg("sort", SORTS, V.sort)}</div><div><b>En az izlenme</b><div style="height:8px"></div>${seg("min", MINS.map((m) => [m, m ? count(m) + "+" : "Hepsi"]), V.min)}</div><div><b>Klip süresi</b><div style="height:8px"></div>${seg("len", LENS, V.len)}</div>
     <div><b>Kategori</b><div class="chips flow" style="margin-top:8px"><button class="chip" data-cat="" aria-pressed="${!V.cats.size}">Hepsi</button>${cats().map(([c, n, w]) => `<button class="chip" data-cat="${esc(c)}" aria-pressed="${V.cats.has(c)}" style="max-width:100%"><span class="cut">${esc(c)}</span><span class="n num" style="min-width:${w}ch">${n}</span></button>`).join("")}</div></div>
-    <div>${[["hideUsed", "Projeye eklenenleri gizle"], ["hideFav", "Favorileri gizle"], ["hideMature", "18+ etiketlileri gizle"]].map(([k, n]) => `<label class="toggle"><span>${n}</span><input type="checkbox" data-t="${k}" ${V[k] ? "checked" : ""}></label>`).join("")}</div>
+    <div>${[["hideUsed", target() ? `${esc(target().name)} projesinde olanları gizle` : "Projeye eklenenleri gizle"], ["hideFav", "Favorileri gizle"], ["hideMature", "18+ etiketlileri gizle"]].map(([k, n]) => `<label class="toggle"><span>${n}</span><input type="checkbox" data-t="${k}" ${V[k] ? "checked" : ""}></label>`).join("")}</div>
     <div class="two"><button class="btn" data-clear>Temizle</button><button class="btn main" data-close data-ok>${filtered().length} klibi göster</button></div>`; };
   // Seçimler yalnızca "göster" ile kalır; çarpı, geri tuşu ya da dışarı dokunmak pencere açılmadan önceki haline döndürür.
   const keys = ["sort", "kick", "rooms", "roles", "sts", "min", "len", "cats", "hideFav", "hideUsed", "hideMature", "shown"];
@@ -649,7 +650,7 @@ const actions = {
     const list = room ? await addRoomFav(room, d.id, keep) : (await addFav(c.list.id, d.id, keep)) && c.list;
     if (list) toast(`${list.name}: ${keep ? KEEPS.find((k) => k[1] === keep)[0].toLowerCase() : "süresiz"}`, "Değiştir", () => favSheet(d.id));
   },
-  toProject: async (d) => { const t = target(); if (!t) return pickProject([d.id]); if (inTarget(d.id)) return toast("Bu klip projede var", "Yine ekle", () => addClips(t.id, [d.id])); if (await addClips(t.id, [d.id])) toast(`${t.name} projesine eklendi`); },
+  toProject: async (d) => { const t = target(); if (!t) return pickProject([d.id]); if (inTarget(d.id)) return pickProject([d.id]); if (await addClips(t.id, [d.id])) toast(`${t.name} projesine eklendi`); },
   pickProject: () => pickProject(), findStreamer, editRole: (d) => editRole(d.id, +d.st), giveRoles: (d) => giveRoles(+d.id), profile: (d) => profile(+d.id),
   clipsOf: async (d) => { await closeSheet(); clearFilters(); V.q = ""; V.sts.clear(); V.sts.add(+d.id); V.shown = 48; location.hash = "#/klipler"; setTimeout(() => $(`#who [data-st="${d.id}"]`)?.scrollIntoView({ inline: "center", block: "nearest" }), 150); }, // kimin seçili olduğu görünsün
   stFind: () => { if (stq) { stq = $("#sq").value = ""; render(); } $("#sq").focus(); }, editList: (d) => editList(d.id),
