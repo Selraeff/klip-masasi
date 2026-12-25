@@ -34,11 +34,14 @@ export async function attach(video, url, onError = () => {}, own = null) {
   video.dataset.src = url; video.onerror = null;
   if (native(video) && !own) {
     video.onerror = onError; video.src = url;
+    // Video asla baştan açılmaz: önce dürtülür, yetmezse biraz geri gidip sarılan yere dönülür.
+    let goal = null;
     guard(video, 4000, () => null, (n) => {
-      if (n % 2 || !video.duration) return video.duration ? nudge(video) : video.load();
-      const at = video.currentTime, play = !video.paused; // dürtmek yetmedi: baştan açıp aynı yerden sürdür
-      video.addEventListener("loadedmetadata", () => { if (video.dataset.src !== url) return; video.currentTime = at; if (play) video.play().catch(() => {}); }, { once: true });
-      video.load();
+      if (!video.duration) return video.load(); // daha hiç açılmamış
+      if (n % 2) return nudge(video);
+      if (goal === null) goal = video.currentTime;
+      const at = goal; video.currentTime = Math.max(0, at - 3);
+      setTimeout(() => { if (video.dataset.src === url && goal === at && Math.abs(video.currentTime - Math.max(0, at - 3)) < 1) video.currentTime = at; goal = null; }, 300);
     });
     return;
   }
@@ -54,7 +57,7 @@ export async function attach(video, url, onError = () => {}, own = null) {
     h.on(Hls.Events.FRAG_LOADED, (_, e) => { done += e.frag.stats.loaded; frag = null; lost = 0; });
     h.on(Hls.Events.ERROR, (_, e) => {
       if (!e.fatal) return;
-      if (e.type === Hls.ErrorTypes.MEDIA_ERROR && !healed) { healed = true; h.recoverMediaError(); }
+      if (e.type === Hls.ErrorTypes.MEDIA_ERROR && !healed) { healed = true; const on = !video.paused; h.recoverMediaError(); if (on) video.play().catch(() => {}); }
       else if (e.type === Hls.ErrorTypes.NETWORK_ERROR && e.frag && lost++ < 3) setTimeout(() => { if (players.get(video) === h) h.startLoad(video.currentTime); }, 1000 * lost); // internet kısa süre gitti
       else { detach(video); onError(); }
     });
