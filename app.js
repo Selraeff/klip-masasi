@@ -8,7 +8,7 @@ import { addMedia } from "./media.js";
 import { dropOldVideos } from "./studio.js";
 
 const today = () => dayOf(Date.now());
-const V = { from: today(), to: today(), roles: new Set(), sts: new Set(), q: "", min: 0, len: "", cat: "", hideFav: false, hideUsed: false, hideMature: false, sort: store.get("sort", "views"), shown: 48, rows: [], rowsFor: "", posts: [], postsFor: "", busy: false, errors: {}, kick: false, rooms: new Set(), dcSts: store.get("dcs", []), dcFor: "" };
+const V = { from: today(), to: today(), roles: new Set(), sts: new Set(), q: "", min: 0, len: "", cats: new Set(), hideFav: false, hideUsed: false, hideMature: false, sort: store.get("sort", "views"), shown: 48, rows: [], rowsFor: "", posts: [], postsFor: "", busy: false, errors: {}, kick: false, rooms: new Set(), dcSts: store.get("dcs", []), dcFor: "" };
 const COLORS = ["#e8365a", "#e08600", "#b59a00", "#0b9a5b", "#0893a8", "#3b6cf6", "#9a4be0", "#6b7280"];
 const EMOJIS = ["❤️", "😂", "🔥", "🤯", "😱", "🥹", "💀", "🎮", "⚽", "🎤", "🏆", "⭐", "🍿", "👀", "🎬", "🫙"];
 const SORTS = [["views", "En çok izlenen"], ["new", "En yeni"], ["old", "En eski"], ["long", "En uzun"], ["short", "En kısa"]];
@@ -174,12 +174,12 @@ function filtered() {
   const posted = clipPosts(), at = (c) => posted.get(c.id)?.at ?? c.created, inRooms = new Map();
   for (const p of roomPosts()) if (p.clip_id) inRooms.set(p.clip_id, [...(inRooms.get(p.clip_id) || []), S.rooms.get(p.room_id).name]);
   const rows = search(baseClips().filter((c) => (V.sts.size ? V.sts.has(c.streamer_id) : !role || role.has(c.streamer_id))
-    && c.views >= V.min && c.duration >= a && c.duration < b && (!V.cat || c.category === V.cat) && !(V.hideMature && c.mature) && !(used?.has(c.id)) && !(V.hideFav && clipFavs(c.id).length)),
+    && c.views >= V.min && c.duration >= a && c.duration < b && (!V.cats.size || V.cats.has(c.category)) && !(V.hideMature && c.mature) && !(used?.has(c.id)) && !(V.hideFav && clipFavs(c.id).length)),
   (c) => `${c.title} ${streamerName(c)} ${c.category} ${c.creator} ${posted.get(c.id)?.author || ""}`, (c) => [...(inRooms.get(c.id) || []), ...(c.source ? [c.source.slice(1)] : [])]);
   const by = { views: (x, y) => y.views - x.views, new: (x, y) => at(y) - at(x), old: (x, y) => at(x) - at(y), long: (x, y) => y.duration - x.duration, short: (x, y) => x.duration - y.duration }[V.sort];
   return rows.sort((x, y) => by(x, y) || y.created - x.created);
 }
-const activeFilters = () => [roleSet(), V.kick || V.rooms.size, V.min, V.len, V.cat, V.hideFav, V.hideUsed, V.hideMature].filter(Boolean).length;
+const activeFilters = () => [roleSet(), V.kick || V.rooms.size, V.min, V.len, V.cats.size, V.hideFav, V.hideUsed, V.hideMature].filter(Boolean).length;
 const seen = new Set(store.get("seen", []));
 const markSeen = (id) => { seen.delete(id); seen.add(id); store.set("seen", [...seen].slice(-1500)); };
 
@@ -231,7 +231,7 @@ function drawClips() {
   const rows = filtered(), af = activeFilters(), posted = clipPosts(), late = V.rooms.size ? [] : Object.keys(V.errors.kick || {}).map((id) => S.streamers.get(+id)?.name || id), errs = [
     ...(V.kick ? [] : Object.entries(V.errors.dc || {}).filter(([id]) => S.rooms.has(id) && (!V.rooms.size || V.rooms.has(id))).map(([id, e]) => ["#" + roomLabel(S.rooms.get(id).name), e]))];
   // Süresi ve yayıncısı bilinmeyen videolar, bunlara göre süzülürken gösterilmez.
-  const extra = V.sts.size || role || V.cat || V.min || V.len ? [] : search(roomPosts().filter((p) => p.kind !== "clip" && !S.hidden.has(p.id)), (p) => `${p.title} ${p.author}`, (p) => [S.rooms.get(p.room_id).name]).sort((a, b) => b.at - a.at);
+  const extra = V.sts.size || role || V.cats.size || V.min || V.len ? [] : search(roomPosts().filter((p) => p.kind !== "clip" && !S.hidden.has(p.id)), (p) => `${p.title} ${p.author}`, (p) => [S.rooms.get(p.room_id).name]).sort((a, b) => b.at - a.at);
   part("status", !any ? "" : `${V.busy ? `<i class="busy"></i> Yeni klipler toplanıyor` : `<span class="num">${rows.length} klip${extra.length ? `, ${extra.length} diğer video` : ""}</span>`}<span style="flex:1"></span><button data-a="filters" style="min-height:44px;font-weight:800;font-size:15px;color:var(--main)">${SORTS.find((s) => s[0] === V.sort)[1]}${af ? `, ${af} filtre` : ""}</button>`
     + (late.length || (V.errors.stuck && !V.rooms.size) ? `<p class="small dim" style="width:100%">${V.errors.stuck ? "Kick şu an yanıt vermiyor." : esc(late.slice(0, 3).join(", ") + (late.length > 3 ? ` ve ${late.length - 3} yayıncı` : "")) + " için Kick'ten yanıt gelmedi."} Eldeki klipler burada, yenileri kendiliğinden yeniden denenecek.</p>` : "")
     + (errs.length ? `<p class="note warn" style="width:100%">${esc(errs.map((e) => e[0]).join(", "))}: ${esc(errs[0][1])}</p>` : ""));
@@ -458,20 +458,21 @@ export function confirmSheet(title, text, yes, fn) {
 }
 
 function filters() {
-  const cats = () => [...new Set(baseClips().map((c) => c.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "tr"));
+  // Çok klibi olan başta; seçili olan, o tarihte klibi kalmasa da çıkarılabilsin diye durur.
+  const cats = () => { const n = Object.fromEntries([...V.cats].map((c) => [c, 0])); baseClips().forEach((c) => { if (c.category) n[c.category] = (n[c.category] || 0) + 1; }); return Object.entries(n).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "tr")); };
   const seg = (k, list, cur) => `<div class="chips flow">${list.map(([v, n]) => `<button class="chip" data-k="${k}" data-v="${v}" aria-pressed="${String(v) === String(cur)}">${n}</button>`).join("")}</div>`;
   const roles = () => { const n = counts(baseClips()); return roleList().map((r) => `<button class="who" data-role="${r.id}" aria-pressed="${V.roles.has(r.id)}"><span class="ring" style="--c:${esc(r.color)}"><span class="duo">${r.streamers.slice(0, 2).map((x) => `<img src="${esc(S.streamers.get(x)?.avatar)}" alt="">`).join("")}</span><span class="n">${r.streamers.reduce((x, y) => x + (n[y] || 0), 0)}</span></span><span class="cut">${esc(r.name)}</span></button>`).join(""); };
   const draw = () => { $("#ff").innerHTML = `${S.roles.size ? `<div><b>Roller</b><div class="whos flow">${roles()}</div></div>` : ""}${S.rooms.size ? `<div><b>Nereden?</b><div style="height:8px"></div><div class="chips flow">${[["", "Hepsi", !V.kick && !V.rooms.size], ["kick", "Kick klipleri", V.kick], ...(S.rooms.size > 1 ? [["*", "Bütün odalar", V.rooms.size === S.rooms.size]] : []), ...roomList().map((r) => [r.id, "#" + roomLabel(r.name), V.rooms.has(r.id)])].map(([id, name, on]) => `<button class="chip" data-room="${id}" aria-pressed="${on}">${esc(name)}</button>`).join("")}</div></div>` : ""}<div><b>Sıralama</b><div style="height:8px"></div>${seg("sort", SORTS, V.sort)}</div><div><b>En az izlenme</b><div style="height:8px"></div>${seg("min", MINS.map((m) => [m, m ? count(m) + "+" : "Hepsi"]), V.min)}</div><div><b>Klip süresi</b><div style="height:8px"></div>${seg("len", LENS, V.len)}</div>
-    <label class="f">Kategori<select id="fcat"><option value="">Hepsi</option>${cats().map((c) => `<option ${c === V.cat ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>
+    <div><b>Kategori</b><div class="chips flow" style="margin-top:8px"><button class="chip" data-cat="" aria-pressed="${!V.cats.size}">Hepsi</button>${cats().map(([c, n]) => `<button class="chip" data-cat="${esc(c)}" aria-pressed="${V.cats.has(c)}" style="max-width:100%"><span class="cut">${esc(c)}</span><span class="n">${n}</span></button>`).join("")}</div></div>
     <div>${[["hideUsed", "Projeye eklenenleri gizle"], ["hideFav", "Favorileri gizle"], ["hideMature", "18+ etiketlileri gizle"]].map(([k, n]) => `<label class="toggle"><span>${n}</span><input type="checkbox" data-t="${k}" ${V[k] ? "checked" : ""}></label>`).join("")}</div>
     <div class="two"><button class="btn" data-clear>Temizle</button><button class="btn main" data-close data-ok>${filtered().length} klibi göster</button></div>`; };
   // Seçimler yalnızca "göster" ile kalır; çarpı, geri tuşu ya da dışarı dokunmak pencere açılmadan önceki haline döndürür.
-  const keys = ["sort", "kick", "rooms", "roles", "sts", "min", "len", "cat", "hideFav", "hideUsed", "hideMature", "shown"];
+  const keys = ["sort", "kick", "rooms", "roles", "sts", "min", "len", "cats", "hideFav", "hideUsed", "hideMature", "shown"];
   const before = Object.fromEntries(keys.map((k) => [k, V[k] instanceof Set ? new Set(V[k]) : V[k]])); let ok = false;
   sheet("Sırala ve filtrele", `<div class="stack" id="ff"></div>`, { closed: () => { if (ok) return; Object.assign(V, before); store.set("sort", V.sort); render(); } }); draw();
   $("#ff").addEventListener("click", (e) => { if (e.target.closest("[data-ok]")) ok = true; });
-  $("#ff").onclick = (e) => { const b = e.target.closest("[data-k]"), o = e.target.closest("[data-room]"), r = e.target.closest("[data-role]"); if (r) V.roles.has(r.dataset.role) ? V.roles.delete(r.dataset.role) : V.roles.add(r.dataset.role); else if (o) pickRoom(o.dataset.room); else if (b) { V[b.dataset.k] = b.dataset.k === "min" ? +b.dataset.v : b.dataset.v; if (b.dataset.k === "sort") store.set("sort", V.sort); } else if (e.target.closest("[data-clear]")) clearFilters(); else return; V.shown = 48; draw(); render(); };
-  $("#ff").onchange = (e) => { if (e.target.id === "fcat") V.cat = e.target.value; else V[e.target.dataset.t] = e.target.checked; draw(); render(); };
+  $("#ff").onclick = (e) => { const b = e.target.closest("[data-k]"), o = e.target.closest("[data-room]"), r = e.target.closest("[data-role]"), k = e.target.closest("[data-cat]"); if (k) { const c = k.dataset.cat; if (!c) V.cats.clear(); else V.cats.has(c) ? V.cats.delete(c) : V.cats.add(c); } else if (r) V.roles.has(r.dataset.role) ? V.roles.delete(r.dataset.role) : V.roles.add(r.dataset.role); else if (o) pickRoom(o.dataset.room); else if (b) { V[b.dataset.k] = b.dataset.k === "min" ? +b.dataset.v : b.dataset.v; if (b.dataset.k === "sort") store.set("sort", V.sort); } else if (e.target.closest("[data-clear]")) clearFilters(); else return; V.shown = 48; draw(); render(); };
+  $("#ff").onchange = (e) => { V[e.target.dataset.t] = e.target.checked; draw(); render(); };
 }
 // Kaynak: "" hepsi, "kick" yalnızca takip edilenler, "*" bütün odalar, oda kimliği o oda (birkaçı birlikte seçilebilir).
 function pickRoom(id) {
@@ -479,7 +480,7 @@ function pickRoom(id) {
   V.kick = id === "kick"; V.shown = 48;
   if (!id || V.kick) V.rooms.clear(); else if (id === "*") V.rooms = new Set(had ? [] : S.rooms.keys()); else V.rooms.has(id) ? V.rooms.delete(id) : V.rooms.add(id);
 }
-const clearFilters = () => Object.assign(V, { kick: false, rooms: new Set(), roles: new Set(), min: 0, len: "", cat: "", hideFav: false, hideUsed: false, hideMature: false });
+const clearFilters = () => Object.assign(V, { kick: false, rooms: new Set(), roles: new Set(), min: 0, len: "", cats: new Set(), hideFav: false, hideUsed: false, hideMature: false });
 
 function setRange(a, b) { if (a > b) [a, b] = [b, a]; Object.assign(V, { from: a, to: b > today() ? today() : b, shown: 48, errors: {} }); loadClips(); }
 function dates(from, to, yes, go, most = 0) {
