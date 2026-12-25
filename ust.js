@@ -1,6 +1,6 @@
 // Videonun üstüne konanlar: ekleme, ayarları, ekranda parmakla yerleştirme ve önizlemede oynatma. Çizim katman.js'te.
 import { LOOKS, cssFilter } from "./arac.js";
-import { canHear, hear } from "./altyazi.js";
+import { canHear, hear, hearAway } from "./altyazi.js";
 import { S, add, del, isMedia, layersOf, note, render, span, spoken, total, vals } from "./state.js";
 import { backend } from "./backend.js";
 import { E, act, all, change, clipOf, head, lead, playFrom, secs, seekTo, shareText, step, stop, times, toPart } from "./editor.js";
@@ -91,13 +91,15 @@ const capRow = () => vals("layers").find((l) => l.project_id === E.pid && l.look
 async function autoText(what = "") {
   const pid = E.pid, old = capRow(); if (old && !what) return pick(old.id);
   const parts = spoken(pid).filter((p) => what !== "more" || !old?.look.cs[p.clip.id]); if (!parts.length) return toast(all().length ? "Sesi açık bir klip yok." : "Önce projeye klip ekle."); stop();
-  if (!(await canHear())) return sheet("Otomatik altyazı", `<p>Konuşmaları yazıya dökmek telefona ağır geliyor. Bu projeyi bilgisayarda, güncel Chrome ya da Edge ile açıp yine buraya dokun.</p><p class="small dim">Çıkan altyazı telefonda da görünür; buradan düzeltir, rengini ve yerini değiştirirsin.</p><button class="btn main wide" data-close>Tamam</button>`);
+  const near = await canHear(); let far = false; if (!near) try { far = await backend.speechOn(); } catch (e) { return oops(e); }
+  if (E.pid !== pid) return;
+  if (!near && !far) return sheet("Otomatik altyazı", `<p>Telefonda altyazı henüz açılmamış. Ana yönetici, yönetim panelindeki <b>Altyazı</b> bölümünden açabilir.</p><p class="small dim">O zamana kadar bu projeyi bilgisayarda, güncel Chrome ya da Edge ile açıp yine buraya dokunabilirsin. Çıkan altyazı burada da görünür.</p><button class="btn main wide" data-close>Tamam</button>`);
   const ctrl = new AbortController(), long = parts.reduce((s, p) => s + p.end - p.start, 0);
-  sheet("Otomatik altyazı", `<div id="cap" class="stack"><p>Kliplerdeki konuşmalar yazıya dökülür ve videonun altında çıkar. Yanlış duyulan yerleri sonra düzeltirsin.</p><p class="small dim">${time(long)} ses dinlenecek. Ses bu bilgisayarda kalır, hiçbir yere gönderilmez. Bu bilgisayarda ilk kez kullanıyorsan yaklaşık 560 MB dosya iner.</p>${old && what !== "more" ? `<p class="note warn">Altyazıda yaptığın düzeltmelerin yerine yenisi gelir.</p>` : ""}<button class="btn main wide" id="capgo">${icon("chat")} Altyazıyı çıkar</button></div>`, { closed: () => ctrl.abort() });
+  sheet("Otomatik altyazı", `<div id="cap" class="stack"><p>Kliplerdeki konuşmalar yazıya dökülür ve videonun altında çıkar. Yanlış duyulan yerleri sonra düzeltirsin.</p><p class="small dim">${time(long)} ses dinlenecek. ${far ? "Kliplerin yalnızca sesi, yazıya dökülmesi için Groq servisine gönderilir." : "Ses bu bilgisayarda kalır, hiçbir yere gönderilmez. Bu bilgisayarda ilk kez kullanıyorsan yaklaşık 560 MB dosya iner."}</p>${old && what !== "more" ? `<p class="note warn">Altyazıda yaptığın düzeltmelerin yerine yenisi gelir.</p>` : ""}<button class="btn main wide" id="capgo">${icon("chat")} Altyazıyı çıkar</button></div>`, { closed: () => ctrl.abort() });
   $("#capgo").onclick = async () => {
-    const box = $("#cap"), say = (t, p) => { if (box.isConnected) box.innerHTML = `<p style="margin-bottom:8px"><b>${t}, %${Math.round(p * 100)}</b><br><span class="small dim">Bitene kadar bu pencereyi açık tut. Kapatırsan durur.</span></p><div class="prog"><i style="--p:${p.toFixed(3)}"></i></div>`; }; say("Hazırlanıyor", 0);
+    const box = $("#cap"); let at = 0; const say = (t, p) => { if (box.isConnected) box.innerHTML = `<p style="margin-bottom:8px"><b>${t}, %${Math.round(p * 100)}</b><br><span class="small dim">Bitene kadar bu pencereyi açık tut. Kapatırsan durur.</span></p><div class="prog"><i style="--p:${p.toFixed(3)}"></i></div>`; }; say("Hazırlanıyor", 0);
     try {
-      const got = await hear(parts, (x) => (x.load !== undefined ? say("Gereken dosya iniyor", x.load) : say("Konuşmalar yazıya dökülüyor", x.part)), ctrl.signal); if (ctrl.signal.aborted) return;
+      const got = await (far ? hearAway : hear)(parts, (x) => (x.load !== undefined ? say("Gereken dosya iniyor", x.load) : x.wait ? say(`Sıra bekleniyor, ${x.wait} saniye`, at) : say("Konuşmalar yazıya dökülüyor", (at = Math.max(at, x.part)))), ctrl.signal); if (ctrl.signal.aborted) return;
       const lines = Object.values(got).flat().length; await closeSheet(); if (!lines) return toast("Kliplerde anlaşılır bir konuşma bulunamadı.");
       const now = [...S.layers.values()].find((l) => l.project_id === pid && l.look?.cs);
       if (now) { await change("layers", now.id, { look: { ...now.look, cs: { ...now.look.cs, ...got } } }); note(pid, "altyazıyı yeniledi"); if (E.pid === pid) pick(now.id); }

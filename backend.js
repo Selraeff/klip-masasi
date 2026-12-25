@@ -69,6 +69,8 @@ async function localBackend() {
     remove: (t, id) => db(t, "delete", { id }),
     kick: (action, args) => (action === "profile" || (action === "sync" && args.streamers.length <= 12) ? fresh() : kick)[action](args), // supabase/index.ts ile aynı
     discord: (action, args = {}) => discord[action](args),
+    speechOn: async () => false, // deneme modunda servis yok
+    speech: async () => { throw new Error("Deneme modunda altyazı yalnızca bilgisayarda çıkar."); },
     async live(onChange, onReset, presence) {
       onPresence = presence;
       let v = 0, bad = false;
@@ -96,8 +98,9 @@ async function supabaseBackend() {
   const fix = (e) => new Error(e?.message?.includes("KM:") ? e.message.split("KM:")[1] : /fetch|network/i.test(e?.message || "") ? "Bağlantı koptu. İnternetini kontrol et." : "İşlem kaydedilemedi: " + (e?.message || "bilinmeyen hata"));
   const ok = ({ data, error }) => { if (error) throw fix(error); return data; };
   const ensure = async () => { if (!(await sb.auth.getSession()).data.session) ok(await sb.auth.signInAnonymously()); };
-  const call = async (name, action, args, lost) => {
-    const { data, error } = await sb.functions.invoke(name, { body: { action, ...args } });
+  const call = (name, action, args, lost) => ask(name, { body: { action, ...args } }, lost);
+  const ask = async (name, opts, lost) => {
+    const { data, error } = await sb.functions.invoke(name, opts);
     if (error) { let m; try { m = (await error.context.json()).error; } catch { /* gövde yok */ } throw new Error(m || lost); }
     return data.data;
   };
@@ -144,6 +147,8 @@ async function supabaseBackend() {
     async remove(t, id) { ok(await sb.from(t).delete().eq("id", id)); },
     kick: (action, args) => call("kick", action, args, "Klip sunucusuna ulaşılamadı."),
     discord: (action, args) => call("discord", action, args, "Discord bağlantısına ulaşılamadı."),
+    speechOn: async () => (await call("yazi", "state", {}, "Altyazı servisine ulaşılamadı.")).on,
+    speech: (sound, signal) => ask("yazi", { body: sound, headers: { "Content-Type": "audio/wav" }, signal }, "Altyazı servisine ulaşılamadı. İnternetini kontrol edip yeniden dene."),
     async live(onChange, onReset, onPresence) {
       let first = true;
       await sb.realtime.setAuth();
