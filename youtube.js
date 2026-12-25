@@ -20,7 +20,7 @@ export async function authorize(clientId) {
       client_id: clientId, scope: SCOPE,
       callback: (r) => { if (r.error || !r.access_token) return rej(new Error("YouTube izni verilmedi.")); token = { value: r.access_token, until: Date.now() + r.expires_in * 1000 }; res(token.value); },
       error_callback: (e) => rej(new Error(e.type === "popup_failed_to_open" ? "İzin penceresi açılamadı. Tarayıcının açılır pencere engelini kaldır." : "YouTube izni verilmedi.")),
-    }).requestAccessToken();
+    }).requestAccessToken({ prompt: "select_account" }); // hangi hesap ve kanal olduğunu her yüklemede kişi seçer
   });
 }
 
@@ -49,7 +49,7 @@ export async function upload({ clientId, file, title, description, privacy, onPr
       r = await fetch(url, ask ? { method: "PUT", headers: { "Content-Range": `bytes */${file.size}` } }
         : { method: "PUT", headers: { "Content-Type": "video/mp4", "Content-Range": `bytes ${at}-${end - 1}/${file.size}` }, body: file.slice(at, end) });
     } catch { /* bağlantı koptu; aşağıda kaldığı yer sorulacak */ }
-    if (r?.ok) { const v = await r.json(); onProgress(1); return { id: v.id, privacy: v.status?.privacyStatus || privacy }; }
+    if (r?.ok) { const v = await r.json(); onProgress(1); token = null; return { id: v.id, privacy: v.status?.privacyStatus || privacy }; }
     if (r?.status === 308) {
       const range = r.headers.get("Range"), now = range ? +range.split("-")[1] + 1 : ask ? 0 : end;
       if (now > at) tries = 0;
