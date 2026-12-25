@@ -65,36 +65,88 @@ function relay(out) {
   };
 }
 
+// Bazı videolarda tarayıcının hızlı çözücüsü "Decoding error" verir. Sırayla denenir: olağan yol, yazılımla çözme, videoyu oynatıp kare kare alma.
+class Undecoded extends Error {}
+const settle = async (p) => { try { return await p; } catch (e) { throw e instanceof Undecoded ? e : new Undecoded(e?.message || String(e)); } };
 async function video(file, info, onProgress) {
   if (!canMake()) throw new Error("Bu tarayıcı video hazırlayamıyor. Güncel Chrome veya Safari ile dene.");
-  const M = await import("mediabunny"), bad = () => new Error(`“${file.name}” bu cihazda açılamadı. MP4 olarak kaydedip dene ya da videoyu çektiğin telefondan ekle.`);
-  const input = new M.Input({ formats: M.ALL_FORMATS, source: new M.BlobSource(file) });
-  const lock = await navigator.wakeLock?.request("screen").catch(() => null);
+  const M = await import("mediabunny"), lock = await navigator.wakeLock?.request("screen").catch(() => null);
+  if (!(await M.canEncodeAudio("aac"))) (await import("@mediabunny/aac-encoder")).registerAacEncoder();
   try {
-    const track = await input.getPrimaryVideoTrack().catch(() => null);
-    if (!track || !(await track.canDecode())) throw bad();
+    for (const make of [convert, (...x) => convert(...x, true), replay]) try { return await make(M, file, info, onProgress); } catch (e) { if (!(e instanceof Undecoded)) throw e; console.warn("video açılamadı, başka yol deneniyor:", e.message); }
+    throw new Error(`“${file.name}” bu cihazda açılamadı. MP4 olarak kaydedip dene ya da videoyu çektiğin telefondan ekle.`);
+  } finally { lock?.release?.().catch(() => {}); }
+}
+// Boyuta ve süreye göre hedef: k küçültme payı, rate saniyedeki bit. Küçük ya da zaten sıkışık video gereksiz yere büyümesin.
+function aim(file, dur, w, h) {
+  const most = dur <= 180 ? 6e6 : dur <= 600 ? 4e6 : 2.5e6, k = Math.min(1, (most > 3.5e6 ? 1080 : 720) / Math.min(w, h));
+  const rate = Math.round(Math.min(most, Math.max(5e5, 6e6 * ((w * h * k * k) / (1920 * 1080)) ** 0.75), Math.max(5e5, ((file.size * 8) / dur) * 2)));
+  return { rate, size: ((rate + 128000) * dur) / 8, even: (x) => Math.round((x * k) / 2) * 2 };
+}
+const muxer = (M, up) => new M.Output({ format: new M.Mp4OutputFormat({ fastStart: "fragmented", minimumFragmentDuration: 5, onMoof: up.onMoof }), target: new M.StreamTarget(up.stream) });
+const short = () => new Error("Video çok kısa.");
+
+async function convert(M, file, info, onProgress, soft = false) {
+  const input = new M.Input({ formats: M.ALL_FORMATS, source: new M.BlobSource(file) }), how = soft ? { hardwareAcceleration: "prefer-software" } : {};
+  try {
+    const track = await settle(input.getPrimaryVideoTrack());
+    if (!track || !(await track.canDecode())) throw new Undecoded("biçim");
     const first = await input.getFirstTimestamp(), dur = (await input.computeDuration()) - first;
-    if (dur < 0.5) throw new Error("Video çok kısa.");
-    const s = await new M.VideoSampleSink(track).getSample(first + Math.min(1, dur / 3)), thumb = s ? shrink(s, s.displayWidth, s.displayHeight, 360, 0.72).url() : "";
+    if (dur < 0.5) throw short();
+    const s = await settle(new M.VideoSampleSink(track, how).getSample(first + Math.min(1, dur / 3))), thumb = s ? shrink(s, s.displayWidth, s.displayHeight, 360, 0.72).url() : "";
     s?.close();
-    const w = await track.getDisplayWidth(), h = await track.getDisplayHeight(), most = dur <= 180 ? 6e6 : dur <= 600 ? 4e6 : 2.5e6, k = Math.min(1, (most > 3.5e6 ? 1080 : 720) / Math.min(w, h));
-    // Küçük ya da zaten sıkışık video gereksiz yere büyümesin.
-    const rate = Math.round(Math.min(most, Math.max(5e5, 6e6 * ((w * h * k * k) / (1920 * 1080)) ** 0.75), Math.max(5e5, ((file.size * 8) / dur) * 2))), size = ((rate + 128000) * dur) / 8;
-    const redo = (await track.getCodec()) !== "avc" || file.size > Math.max(46e6, size * 1.3) || Math.min(w, h) > 1080 || (await track.hasHighDynamicRange());
-    const even = (x) => Math.round((x * k) / 2) * 2;
-    if (!(await M.canEncodeAudio("aac"))) (await import("@mediabunny/aac-encoder")).registerAacEncoder();
+    const w = await track.getDisplayWidth(), h = await track.getDisplayHeight(), { rate, size, even } = aim(file, dur, w, h);
+    const redo = soft || (await track.getCodec()) !== "avc" || file.size > Math.max(46e6, size * 1.3) || Math.min(w, h) > 1080 || (await track.hasHighDynamicRange());
     return await keep({ clip: info.id, name: info.title + ".mp4", type: "video/mp4", size: redo ? size : file.size }, async (out, id) => {
       const up = relay(out);
-      const output = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: "fragmented", minimumFragmentDuration: 5, onMoof: up.onMoof }), target: new M.StreamTarget(up.stream) });
-      const conv = await M.Conversion.init({ input, output, tracks: "primary",
-        video: redo ? { codec: "avc", width: even(w), height: even(h), fit: "fill", quality: new M.Quality({ bitrate: rate }), keyFrameInterval: 2, forceTranscode: true } : { codec: "avc" },
-        audio: redo ? { codec: "aac", quality: new M.Quality({ bitrate: 128000 }) } : { codec: "aac" } });
-      if (!conv.isValid || conv.discardedTracks.some((d) => d.track.isVideoTrack())) throw bad();
+      const conv = await settle(M.Conversion.init({ input, output: muxer(M, up), tracks: "primary",
+        video: redo ? { codec: "avc", width: even(w), height: even(h), fit: "fill", quality: new M.Quality({ bitrate: rate }), keyFrameInterval: 2, forceTranscode: true, ...how } : { codec: "avc" },
+        audio: redo ? { codec: "aac", quality: new M.Quality({ bitrate: 128000 }) } : { codec: "aac" } }));
+      if (!conv.isValid || conv.discardedTracks.some((d) => d.track.isVideoTrack())) throw new Undecoded("dönüştürme");
       conv.onProgress = onProgress;
-      try { await conv.execute(); } catch (e) { throw up.error() || e; }
+      try { await settle(conv.execute()); } catch (e) { throw up.error() || e; }
       return { ...info, kind: "video", playback: `d-${id}#${await up.map(dur)}`, duration: Math.floor(dur * 100) / 100, thumb };
     });
-  } finally { input.dispose(); lock?.release?.().catch(() => {}); }
+  } finally { input.dispose(); }
+}
+
+// Son çare: videoyu tarayıcının oynatıcısında açar, her kareyi resim gibi alır. Yavaştır ama oynayan her video olur.
+async function replay(M, file, info, onProgress) {
+  const el = document.createElement("video"), src = URL.createObjectURL(file);
+  const wait = (ev, go) => settle(new Promise((ok, no) => {
+    const end = (f, x) => () => { clearTimeout(t); el.removeEventListener(ev, yes); el.removeEventListener("error", bad); f(x); };
+    const yes = end(ok), bad = end(no, new Error(el.error?.message || "oynatıcı")), t = setTimeout(end(no, new Error("oynatıcı bekletti")), 15000);
+    el.addEventListener(ev, yes); el.addEventListener("error", bad); go();
+  }));
+  try {
+    el.muted = el.playsInline = true; el.preload = "auto";
+    await wait("loadeddata", () => { el.src = src; el.load(); });
+    const dur = el.duration, w = el.videoWidth, h = el.videoHeight, FPS = 30;
+    if (!w || !Number.isFinite(dur) || dur > 300) throw new Undecoded("süre ya da görüntü");
+    if (dur < 0.5) throw short();
+    const input = new M.Input({ formats: M.ALL_FORMATS, source: new M.BlobSource(file) }), voiced = await input.getPrimaryAudioTrack().catch(() => null); input.dispose();
+    const sound = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await file.arrayBuffer()).catch((e) => { if (voiced) throw new Undecoded(e.message); return null; });
+    const { rate, size, even } = aim(file, dur, w, h), cv = document.createElement("canvas"), g = cv.getContext("2d", { alpha: false }), count = Math.max(1, Math.floor(dur * FPS));
+    cv.width = even(w); cv.height = even(h);
+    return await keep({ clip: info.id, name: info.title + ".mp4", type: "video/mp4", size }, async (out, id) => {
+      const up = relay(out), output = muxer(M, up), pic = new M.CanvasSource(cv, { codec: "avc", quality: new M.Quality({ bitrate: rate }), keyFrameInterval: 2 }), voice = sound && new M.AudioBufferSource({ codec: "aac", quality: new M.Quality({ bitrate: 128000 }) });
+      let thumb = "";
+      try {
+        output.addVideoTrack(pic, { frameRate: FPS }); if (voice) output.addAudioTrack(voice);
+        await output.start();
+        const spoken = voice?.add(sound).then(() => voice.close()); spoken?.catch(() => {});
+        for (let n = 0; n < count; n++) {
+          const at = Math.min(dur - 0.001, (n + 0.5) / FPS); if (Math.abs(el.currentTime - at) > 1e-4) await wait("seeked", () => { el.currentTime = at; });
+          g.drawImage(el, 0, 0, cv.width, cv.height);
+          if (!thumb && n / FPS >= Math.min(1, dur / 3)) thumb = shrink(cv, cv.width, cv.height, 360, 0.72).url();
+          await pic.add(n / FPS, 1 / FPS); if (n % 10 === 0) onProgress(n / count);
+        }
+        pic.close(); await spoken; await output.finalize();
+      } catch (e) { output.cancel().catch(() => {}); throw up.error() || (e instanceof Undecoded ? e : new Undecoded(e.message)); }
+      const long = count / FPS;
+      return { ...info, kind: "video", playback: `d-${id}#${await up.map(long)}`, duration: Math.floor(long * 100) / 100, thumb };
+    });
+  } finally { el.removeAttribute("src"); el.load(); URL.revokeObjectURL(src); }
 }
 
 /** Hazırlar, yükler ve kaydeder. info: {id, title, creator} -> clips satırı */

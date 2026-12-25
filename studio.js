@@ -212,12 +212,15 @@ export async function makeVideo({ name, items, format, fade, level, quality, onP
           if (!track) throw new Error(`“${it.clip.title}” klibinde görüntü yok.`);
           const base = zero ?? (await input.getFirstTimestamp()) - at; // klibin 0. saniyesinin akıştaki yeri
           await audio.add(await clipAudio(M, input, base, it, sound, { fade, level }));
-          const times = function* () { for (let q = 0; q < count; q++) yield base + it.start_s + (q + 0.5) / fps; };
-          for await (const s of new M.VideoSampleSink(track).samplesAtTimestamps(times())) {
-            if (signal?.aborted) { s?.close(); throw new Cancelled(); }
-            if (s) { paint(s.displayWidth, s.displayHeight, (c, ...box) => s.draw(c, ...box)); s.close(); }
-            await push();
-          }
+          const times = function* () { for (let q = n; q < count; q++) yield base + it.start_s + (q + 0.5) / fps; };
+          for (const how of [{}, { hardwareAcceleration: "prefer-software" }]) try { // cihazın çözücüsü takılırsa kaldığı kareden yazılımla sürer
+            for await (const s of new M.VideoSampleSink(track, how).samplesAtTimestamps(times())) {
+              if (signal?.aborted) { s?.close(); throw new Cancelled(); }
+              if (s) { paint(s.displayWidth, s.displayHeight, (c, ...box) => s.draw(c, ...box)); s.close(); }
+              await push();
+            }
+            break;
+          } catch (e) { if (signal?.aborted || how.hardwareAcceleration) throw e; console.warn("görüntü yeniden deneniyor:", e.message); }
         } finally { input.dispose(); }
       }
       chapters.push({ at: (frame - n) / fps, clip: it.clip });
