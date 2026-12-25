@@ -7,10 +7,10 @@
 <!-- Yönetim panelinin içinde görünmeden açılır: seçilen dosyayı hazırlayıp Drive'a yükler. Anahtar bilmez; sunucuya panel sorar. -->
 <script type="importmap">{"imports":{
 "./backend.js":"data:text/javascript,export const backend = window.BACKEND",
-"./cards.js":"./cards.js?v=20261225q",
-"./drive.js":"./drive.js?v=20261225q",
-"./media.js":"./media.js?v=20261225q",
-"./studio.js":"./studio.js?v=20261225q",
+"./cards.js":"./cards.js?v=20261225r",
+"./drive.js":"./drive.js?v=20261225r",
+"./media.js":"./media.js?v=20261225r",
+"./studio.js":"./studio.js?v=20261225r",
 "mediabunny":"https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs",
 "@mediabunny/aac-encoder":"https://cdn.jsdelivr.net/npm/@mediabunny/aac-encoder@1.66.8/dist/bundles/mediabunny-aac-encoder.min.mjs"}}</script>
 </head>
@@ -19,11 +19,11 @@
 const say = (m) => parent.postMessage({ km: 1, ...m }, "*"), waits = new Map(); let n = 0;
 window.BACKEND = { driveFiles: "", drive: (action, args = {}) => new Promise((ok, no) => { waits.set(++n, { ok, no }); say({ ask: n, action, args }); }) };
 if (parent !== window) try {
-  const { addMedia } = await import("./media.js");
+  const { addMedia, addSound } = await import("./media.js");
   addEventListener("message", async ({ source, data }) => {
     if (source !== parent || !data) return;
     if (data.reply) { const w = waits.get(data.reply); waits.delete(data.reply); return data.error ? w?.no(new Error(data.error)) : w?.ok(data.data); }
-    if (data.file) try { await addMedia(data.file, { id: "m-" + crypto.randomUUID(), title: data.file.name.replace(/\.[^.]+$/, "").slice(0, 80) || "Medya", creator: "Yönetim" }, (p) => say({ part: p })); say({ done: true }); } catch (e) { say({ error: e.message }); }
+    if (data.file) try { await (data.sound ? addSound : addMedia)(data.file, { id: "m-" + crypto.randomUUID(), title: data.file.name.replace(/\.[^.]+$/, "").slice(0, 80) || "Medya", creator: "Yönetim" }, (p) => say({ part: p })); say({ done: true }); } catch (e) { say({ error: e.message }); }
   });
   say({ ready: true });
 } catch (e) { console.error(e); say({ error: "Yükleme sayfası açılamadı. İnternetini kontrol et." }); }

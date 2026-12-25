@@ -3,14 +3,14 @@
 import { auth, fileUrl, keep } from "./drive.js";
 import { canMake } from "./studio.js";
 
-// clips.playback: görselde "d-kimlik"; videoda "d-kimlik#başlık boyu,süre:boy,süre:boy…" (tek dosyanın içindeki parçalar)
+// clips.playback: görselde ve seste "d-kimlik"; videoda "d-kimlik#başlık boyu,süre:boy,süre:boy…" (tek dosyanın içindeki parçalar)
 const pics = new Map();
 async function picture(id) {
   const r = await fetch(fileUrl(id), { headers: await auth() });
   if (!r.ok) throw new Error(r.status === 404 ? "Bu medya artık yok." : "Medya açılamadı. İnternetini kontrol et.");
   return URL.createObjectURL(await r.blob());
 }
-/** -> görselde {url}, videoda {init, parts: [{url, at, dur, from, to}], auth} */
+/** -> görselde ve seste {url}, videoda {init, parts: [{url, at, dur, from, to}], auth} */
 export async function openMedia(playback) {
   const [id, map] = playback.slice(2).split("#"), url = fileUrl(id);
   if (!map) {
@@ -147,6 +147,31 @@ async function replay(M, file, info, onProgress) {
       return { ...info, kind: "video", playback: `d-${id}#${await up.map(long)}`, duration: Math.floor(long * 100) / 100, thumb };
     });
   } finally { el.removeAttribute("src"); el.load(); URL.revokeObjectURL(src); }
+}
+
+/** Ses dosyasını (ya da bir videonun sesini) 48 kHz M4A yapıp yükler -> clips satırı */
+export async function addSound(file, info, onProgress = () => {}) {
+  if (!canMake()) throw new Error("Bu tarayıcı ses hazırlayamıyor. Güncel Chrome veya Safari ile dene.");
+  const M = await import("mediabunny"), AAC = { codec: "aac", quality: new M.Quality({ bitrate: 160000 }) }, make = () => new M.Output({ format: new M.Mp4OutputFormat(), target: new M.BufferTarget() });
+  if (!(await M.canEncodeAudio("aac"))) (await import("@mediabunny/aac-encoder")).registerAacEncoder();
+  const input = new M.Input({ formats: M.ALL_FORMATS, source: new M.BlobSource(file) });
+  let output = make(), none = false;
+  try {
+    const track = await input.getPrimaryAudioTrack(); none = !track;
+    if (!track || !(await track.canDecode())) throw new Error("ses çözülemiyor");
+    const conv = await M.Conversion.init({ input, output, tracks: "primary", video: { discard: true }, audio: { ...AAC, sampleRate: 48000, numberOfChannels: 2, forceTranscode: true } });
+    if (!conv.isValid) throw new Error("ses dönüştürülemiyor");
+    conv.onProgress = (p) => onProgress(p * 0.5); await conv.execute();
+  } catch (e) { // tarayıcının kendi çözücüsüyle dene
+    console.warn("ses başka yoldan açılıyor:", e.message);
+    const sound = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await file.arrayBuffer()).catch(() => { throw new Error(none ? `“${file.name}” içinde ses yok.` : `“${file.name}” bu cihazda açılamadı. MP3 olarak dene.`); });
+    output = make(); const src = new M.AudioBufferSource(AAC); output.addAudioTrack(src);
+    await output.start(); await src.add(sound); await output.finalize();
+  } finally { input.dispose(); }
+  const blob = new Blob([output.target.buffer], { type: "audio/mp4" }), made = new M.Input({ formats: M.ALL_FORMATS, source: new M.BlobSource(blob) });
+  const duration = Math.floor((await made.computeDuration()) * 100) / 100; made.dispose();
+  if (!(duration >= 0.1)) throw new Error("Ses çok kısa.");
+  return keep({ clip: info.id, name: info.title + ".m4a", type: "audio/mp4", size: blob.size, onSent: (n) => onProgress(0.5 + (0.5 * n) / blob.size) }, async (out, id) => { await out.push(blob); return { ...info, kind: "audio", playback: "d-" + id, duration, thumb: "" }; });
 }
 
 /** Hazırlar, yükler ve kaydeder. info: {id, title, creator} -> clips satırı */

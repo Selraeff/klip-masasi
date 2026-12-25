@@ -124,6 +124,35 @@ async function clipAudio(M, input, base, it, frames, opt) {
   return out;
 }
 
+// Eklenen sesler: parçanın videodaki yerine denk gelen bölümü sesinin üstüne katar. Dosyalar hep 48 kHz saklanır (media.js).
+async function mixer(M, sounds, signal) {
+  const sinks = new Map(), inputs = [];
+  for (const { clip } of sounds) if (!sinks.has(clip.id)) {
+    const input = new M.Input({ formats: M.ALL_FORMATS, source: new M.BlobSource(await (await grab(clip.url, { signal })).blob()) }); inputs.push(input);
+    sinks.set(clip.id, new M.AudioBufferSink(await input.getPrimaryAudioTrack()));
+  }
+  return {
+    async add(out, from) {
+      const ch = [out.getChannelData(0), out.getChannelData(1)]; let hit = false;
+      for (const s of sounds) {
+        const long = s.end - s.start, a = Math.max(from, s.at), b = Math.min(from + out.length / RATE, s.at + long);
+        if (b - a < 1 / RATE) continue;
+        hit = true;
+        for await (const { buffer, timestamp } of sinks.get(s.clip.id).buffers(s.start + a - s.at, s.start + b - s.at)) {
+          const off = Math.round((timestamp - s.start + s.at - from) * RATE), lo = Math.max(0, Math.round((a - from) * RATE) - off), hi = Math.min(buffer.length, out.length - off, Math.round((b - from) * RATE) - off);
+          ch.forEach((c, n) => {
+            const d = buffer.getChannelData(Math.min(n, buffer.numberOfChannels - 1));
+            for (let k = lo; k < hi; k++) { const pos = (off + k) / RATE + from - s.at; c[off + k] += d[k] * s.volume * Math.max(0, Math.min(1, pos / 0.01, (long - pos) / s.tail)); }
+          });
+        }
+      }
+      if (hit) for (const c of ch) for (let i = 0; i < c.length; i++) c[i] = soft(c[i]);
+      return out;
+    },
+    close: () => inputs.forEach((i) => i.dispose()),
+  };
+}
+
 async function openTarget(M, name) {
   // Uzun videolar belleğe sığmayabilir; tarayıcı izin veriyorsa doğrudan diske yaz.
   try {
@@ -137,8 +166,8 @@ async function openTarget(M, name) {
   }
 }
 
-/** items: [{clip, start_s, end_s, volume, card, zoom}] -> {file, duration, chapters} */
-export async function makeVideo({ name, items, format, fade, level, quality, onProgress = () => {}, signal }) {
+/** items: [{clip, start_s, end_s, volume, card, zoom}], sounds: [{clip, at, start, end, volume, tail}] -> {file, duration, chapters} */
+export async function makeVideo({ name, items, sounds = [], format, fade, level, quality, onProgress = () => {}, signal }) {
   if (!canMake()) throw new Error("Bu tarayıcı video hazırlayamıyor. Güncel Chrome veya Safari ile dene.");
   const M = await import("mediabunny");
   await fontReady();
@@ -160,10 +189,11 @@ export async function makeVideo({ name, items, format, fade, level, quality, onP
   output.addAudioTrack(audio);
   const stop = () => { if (signal?.aborted) throw new Cancelled(); };
   const chapters = [], lock = await navigator.wakeLock?.request("screen").catch(() => null);
-  let done = 0, frame = 0;
+  let done = 0, frame = 0, mix = null;
 
   const load = (it) => { const p = it && download(it.clip, it.start_s, it.end_s, short, signal); p?.catch(() => {}); return p; };
   try {
+    mix = await mixer(M, sounds, signal);
     await output.start();
     let next = load(items[0]);
     for (let i = 0; i < items.length; i++) {
@@ -198,7 +228,7 @@ export async function makeVideo({ name, items, format, fade, level, quality, onP
         if (n % 15 === 0) onProgress({ part: (done + n / fps) / total, step: `${i + 1}/${items.length} parça` });
       };
       if (picture) {
-        await audio.add(new AudioBuffer({ length: sound, numberOfChannels: 2, sampleRate: RATE }));
+        await audio.add(await mix.add(new AudioBuffer({ length: sound, numberOfChannels: 2, sampleRate: RATE }), frame / fps));
         while (n < count) {
           stop();
           paint(picture.width, picture.height, (c, ...box) => c.drawImage(picture, ...box), it.zoom ? 1 + ZOOM * (n / count) : 1);
@@ -211,7 +241,7 @@ export async function makeVideo({ name, items, format, fade, level, quality, onP
           const track = await input.getPrimaryVideoTrack();
           if (!track) throw new Error(`“${it.clip.title}” klibinde görüntü yok.`);
           const base = zero ?? (await input.getFirstTimestamp()) - at; // klibin 0. saniyesinin akıştaki yeri
-          await audio.add(await clipAudio(M, input, base, it, sound, { fade, level }));
+          await audio.add(await mix.add(await clipAudio(M, input, base, it, sound, { fade, level }), frame / fps));
           const times = function* () { for (let q = n; q < count; q++) yield base + it.start_s + (q + 0.5) / fps; };
           for (const how of [{}, { hardwareAcceleration: "prefer-software" }]) try { // cihazın çözücüsü takılırsa kaldığı kareden yazılımla sürer
             for await (const s of new M.VideoSampleSink(track, how).samplesAtTimestamps(times())) {
@@ -233,7 +263,7 @@ export async function makeVideo({ name, items, format, fade, level, quality, onP
     await output.cancel().catch(() => {});
     await dest.drop();
     throw signal?.aborted ? new Cancelled() : e;
-  } finally { lock?.release?.().catch(() => {}); }
+  } finally { mix?.close(); lock?.release?.().catch(() => {}); }
 }
 
 /** Drive'daki hazır videoyu bu cihaza indirir. */

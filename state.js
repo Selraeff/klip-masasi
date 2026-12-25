@@ -10,7 +10,7 @@ let paint = () => {}, queued = false;
 export const setPaint = (fn) => (paint = fn);
 export const render = () => { if (!queued) { queued = true; queueMicrotask(() => { queued = false; paint(); }); } };
 
-const CHILD = { lists: [["favs", "list_id"]], projects: [["items", "project_id"], ["activity", "project_id"], ["videos", "project_id"], ["renders", "id"]] };
+const CHILD = { lists: [["favs", "list_id"]], projects: [["items", "project_id"], ["activity", "project_id"], ["videos", "project_id"], ["renders", "id"], ["sounds", "project_id"]] };
 const hot = new Map(); // az önce burada değişen alanlar; sunucudan dönen eski yankı üstüne yazmasın
 
 function dropLocal(table, id) {
@@ -18,7 +18,7 @@ function dropLocal(table, id) {
   S[table].delete(id);
 }
 
-const ownEnds = (p) => [p.intro, p.outro].filter(Boolean); // yalnızca bu projeye seçilenler
+const ownEnds = (p) => [p.intro, p.outro, p.intro_ses, p.outro_ses].filter(Boolean); // yalnızca bu projeye seçilenler
 const wanted = new Set();
 let fetching = null;
 export function needClips(ids) {
@@ -39,7 +39,7 @@ export function needClips(ids) {
 export async function loadAll() {
   const all = await Promise.all(TABLES.map((t) => backend.list(t, t === "activity" ? [["at", "gte", Date.now() - 14 * 86400000]] : [])));
   TABLES.forEach((t, i) => (S[t] = new Map(all[i].map((r) => [r.id, r]))));
-  await needClips([...[...S.favs.values(), ...S.items.values(), ...S.ends.values()].map((r) => r.clip_id), ...[...S.projects.values()].flatMap(ownEnds)]);
+  await needClips([...[...S.favs.values(), ...S.items.values(), ...S.ends.values(), ...S.sounds.values()].map((r) => r.clip_id), ...[...S.projects.values()].flatMap(ownEnds)]);
   S.ready = true;
   render();
 }
@@ -123,7 +123,7 @@ export const streamer = (c) => S.streamers.get(c?.streamer_id);
 export const isMedia = (c) => !!c?.kind && c.kind !== "kick"; // kullanıcının kendi videosu veya görseli
 // Discord oda adlarının başındaki ve sonundaki süsler: "💬genel-sohbet" -> "genel-sohbet"
 export const roomLabel = (n) => String(n || "").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "") || String(n || "oda");
-export const streamerName = (c) => (isMedia(c) ? `${c.kind === "image" ? "Görsel" : "Video"}, ${S.people.get(c.added_by)?.name || c.creator || "ekip"}` : streamer(c)?.name || "Yayıncı");
+export const streamerName = (c) => (isMedia(c) ? `${{ image: "Görsel", audio: "Ses" }[c.kind] || "Video"}, ${S.people.get(c.added_by)?.name || c.creator || "ekip"}` : streamer(c)?.name || "Yayıncı");
 export const activeStreamers = () => vals("streamers").filter((s) => s.active).sort((a, b) => a.name.localeCompare(b.name, "tr"));
 export const liveFav = (f) => !f.expires || f.expires > Date.now();
 export const listFavs = (id) => vals("favs").filter((f) => f.list_id === id && liveFav(f) && S.clips.has(f.clip_id) && !S.hidden.has(f.clip_id));
@@ -131,9 +131,23 @@ export const clipFavs = (cid) => vals("favs").filter((f) => f.clip_id === cid &&
 export const projectItems = (pid) => vals("items").filter((i) => i.project_id === pid).sort((a, b) => a.pos - b.pos || (a.id < b.id ? -1 : 1));
 /** Projenin introsu ya da outrosu: projeye özel seçilmişse o, yoksa yönetim panelindeki ortak olan. Projenin parçalarına yazılmaz. */
 export const endClip = (p, which) => S.clips.get(p?.[which] || S.ends.get(which)?.clip_id);
-const endItem = (p, which) => { const c = endClip(p, which); return c && { id: which, end: true, project_id: p.id, clip_id: c.id, start_s: 0, end_s: c.kind === "image" ? 5 : c.duration, volume: 1, note: "", card: { on: false }, zoom: false }; };
+/** İntronun ya da outronun kendi sesi: projede ayarlanan, yoksa ortak olanınki. */
+export const ownVolume = (p, which) => p.ses?.[which]?.own ?? (p[which] ? 1 : S.ends.get(which)?.volume ?? 1);
+/** İntroya ya da outroya eklenen ses: projeye özel olan, yoksa ortak olan; projede kapatıldıysa yok. */
+export function endSound(p, which) {
+  const own = p[which + "_ses"], set = p.ses?.[which] || {}, shared = S.ends.get(which + "_ses"), clip = set.off ? null : S.clips.get(own || shared?.clip_id);
+  return clip ? { clip, volume: set.volume ?? (own ? 1 : shared.volume ?? 1) } : null;
+}
+const endItem = (p, which) => { const c = endClip(p, which); return c && { id: which, end: true, project_id: p.id, clip_id: c.id, start_s: 0, end_s: c.kind === "image" ? 5 : c.duration, volume: ownVolume(p, which), note: "", card: { on: false }, zoom: false }; };
 export const withEnds = (pid) => { const p = S.projects.get(pid); return p ? [endItem(p, "intro"), ...projectItems(pid), endItem(p, "outro")].filter(Boolean) : []; };
 export const span = (i) => i.end_s - i.start_s;
+/** Videonun üstüne eklenen sesler: at videodaki yeri, start ve end dosyanın çalınan bölümü. Videonun sonunu aşan kısım kesilir; tümü aşıyorsa end, start'a eşit olur. */
+export function mixOf(pid) {
+  const p = S.projects.get(pid), every = withEnds(pid), sum = total(every), lead = every[0]?.id === "intro" ? span(every[0]) : 0;
+  const own = vals("sounds").filter((s) => s.project_id === pid).map((s) => ({ id: s.id, row: s, clip: S.clips.get(s.clip_id), at: Math.max(0, lead + s.at_s), start: s.start_s, end: s.end_s, volume: s.volume }));
+  const ends = every.filter((i) => i.end).map((i) => ({ id: i.id + "_ses", which: i.id, at: i.id === "intro" ? 0 : sum - span(i), start: 0, end: span(i), ...endSound(p, i.id) }));
+  return [...own, ...ends].filter((m) => m.clip).map((m) => { const end = Math.max(m.start, Math.min(m.end, m.clip.duration, m.start + sum - m.at)); return { ...m, end, tail: end < m.clip.duration - 0.05 ? 0.4 : 0.02 }; }).sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1)); // kesilen ses birden susmasın
+}
 export const total = (items) => items.reduce((s, i) => s + span(i), 0);
 export const projects = () => vals("projects").sort((a, b) => b.updated - a.updated);
 export const target = () => S.projects.get(store.get("target"));
