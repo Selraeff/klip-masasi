@@ -135,7 +135,9 @@ async function loadPosts(no) {
     if (!(await read())) return;
   }
 }
-const roomPosts = () => (V.kick ? [] : V.posts.filter((p) => S.rooms.has(p.room_id) && (!V.rooms.size || V.rooms.has(p.room_id))));
+// Kaynak seçilmediyse hepsi; seçildiyse yalnızca seçilenler (Kick klipleri ve odalar birlikte de seçilebilir).
+const noKick = () => V.rooms.size > 0 && !V.kick, noRooms = () => V.kick && !V.rooms.size;
+const roomPosts = () => (noRooms() ? [] : V.posts.filter((p) => S.rooms.has(p.room_id) && (!V.rooms.size || V.rooms.has(p.room_id))));
 const roomName = (p) => "#" + roomLabel(S.rooms.get(p.room_id)?.name);
 // Kartın altına sığsın diye bütün odalarda geçen sözcükler atılır: "haftalık-ahmet-en-iyi-anlar" -> "ahmet"
 function roomShort(name) {
@@ -146,7 +148,7 @@ function roomShort(name) {
 const clipRoom = (c) => { const p = route().page === "klipler" ? clipPosts().get(c?.id) : null; return S.rooms.get(p?.room_id)?.name || c?.source?.slice(1) || null; };
 // Aynı klip birkaç kez atıldıysa ilk atan görünür.
 const clipPosts = () => new Map(roomPosts().filter((p) => p.kind === "clip" && S.clips.has(p.clip_id)).sort((a, b) => b.at - a.at).map((p) => [p.clip_id, p]));
-const baseClips = () => [...new Map([...(V.rooms.size ? [] : V.rows), ...[...clipPosts().keys()].map((id) => S.clips.get(id))].filter((c) => !S.hidden.has(c.id)).map((c) => [c.id, c])).values()];
+const baseClips = () => [...new Map([...(noKick() ? [] : V.rows), ...[...clipPosts().keys()].map((id) => S.clips.get(id))].filter((c) => !S.hidden.has(c.id)).map((c) => [c.id, c])).values()];
 const watching = () => !document.hidden && S.ready && route().page === "klipler" && V.to >= today() && !V.busy;
 // Sayfa açıkken yeni klipler sessizce gelir: Discord dakikada bir, Kick iki dakikada bir.
 const quietly = (load) => { let on = false; return async () => { if (on || !watching()) { if (!document.hidden) render(); return; } on = true; try { await load(loadNo, true); } catch { /* sıradaki turda yeniden denenir */ } finally { on = false; render(); } }; };
@@ -228,12 +230,12 @@ function drawClips() {
   const all = role ? roleList().filter((r) => V.roles.has(r.id)).map((r) => r.name).join(", ") : "Herkes";
   strip("who", !any ? "" : who("all|" + all, "", !V.sts.size, role ? base.filter((c) => role.has(c.streamer_id)).length : base.length, icon("team"), all)
     + faces.map((s) => who(`s${s.id}|${s.name}|${s.avatar}`, `data-st="${s.id}"`, V.sts.has(s.id), n[s.id] || 0, `<b>${esc([...s.name][0].toLocaleUpperCase("tr"))}</b>${s.avatar ? `<img src="${esc(s.avatar)}" alt="" loading="lazy">` : ""}`, s.name)).join(""));
-  const rows = filtered(), af = activeFilters(), posted = clipPosts(), late = V.rooms.size ? [] : Object.keys(V.errors.kick || {}).map((id) => S.streamers.get(+id)?.name || id), errs = [
-    ...(V.kick ? [] : Object.entries(V.errors.dc || {}).filter(([id]) => S.rooms.has(id) && (!V.rooms.size || V.rooms.has(id))).map(([id, e]) => ["#" + roomLabel(S.rooms.get(id).name), e]))];
+  const rows = filtered(), af = activeFilters(), posted = clipPosts(), late = noKick() ? [] : Object.keys(V.errors.kick || {}).map((id) => S.streamers.get(+id)?.name || id), errs = [
+    ...(noRooms() ? [] : Object.entries(V.errors.dc || {}).filter(([id]) => S.rooms.has(id) && (!V.rooms.size || V.rooms.has(id))).map(([id, e]) => ["#" + roomLabel(S.rooms.get(id).name), e]))];
   // Süresi ve yayıncısı bilinmeyen videolar, bunlara göre süzülürken gösterilmez.
   const extra = V.sts.size || role || V.cats.size || V.min || V.len ? [] : search(roomPosts().filter((p) => p.kind !== "clip" && !S.hidden.has(p.id)), (p) => `${p.title} ${p.author}`, (p) => [S.rooms.get(p.room_id).name]).sort((a, b) => b.at - a.at);
   part("status", !any ? "" : `${V.busy ? `<i class="busy"></i> Yeni klipler toplanıyor` : `<span class="num">${rows.length} klip${extra.length ? `, ${extra.length} diğer video` : ""}</span>`}<span style="flex:1"></span><button data-a="filters" style="min-height:44px;font-weight:800;font-size:15px;color:var(--main)">${SORTS.find((s) => s[0] === V.sort)[1]}${af ? `, ${af} filtre` : ""}</button>`
-    + (late.length || (V.errors.stuck && !V.rooms.size) ? `<p class="small dim" style="width:100%">${V.errors.stuck ? "Kick şu an yanıt vermiyor." : esc(late.slice(0, 3).join(", ") + (late.length > 3 ? ` ve ${late.length - 3} yayıncı` : "")) + " için Kick'ten yanıt gelmedi."} Eldeki klipler burada, yenileri kendiliğinden yeniden denenecek.</p>` : "")
+    + (late.length || (V.errors.stuck && !noKick()) ? `<p class="small dim" style="width:100%">${V.errors.stuck ? "Kick şu an yanıt vermiyor." : esc(late.slice(0, 3).join(", ") + (late.length > 3 ? ` ve ${late.length - 3} yayıncı` : "")) + " için Kick'ten yanıt gelmedi."} Eldeki klipler burada, yenileri kendiliğinden yeniden denenecek.</p>` : "")
     + (errs.length ? `<p class="note warn" style="width:100%">${esc(errs.map((e) => e[0]).join(", "))}: ${esc(errs[0][1])}</p>` : ""));
   const m30 = addDays(t, -29), back = `<button class="btn" data-a="range" data-from="${addDays(V.from, -1)}" data-to="${addDays(V.from, -1)}">Bir önceki güne bak</button>`;
   let html;
@@ -243,7 +245,7 @@ function drawClips() {
   else if (V.busy) html = `<div class="empty"><p>Klipler geliyor…</p></div>`;
   else if (V.q.trim()) html = `<div class="empty"><b>Bu tarihte “${esc(V.q.trim())}” için klip yok</b>${V.from > m30 ? `<button class="btn main" data-a="range" data-from="${m30}" data-to="${t}">Son 30 günde ara</button>` : ""}<button class="btn" data-a="clearFilters">Aramayı temizle</button></div>`;
   else if (base.length && af) html = `<div class="empty"><b>Bu filtrelere uyan klip yok</b><button class="btn" data-a="clearFilters">Filtreleri temizle</button></div>`;
-  else html = `<div class="empty">${mascot()}<b>${V.sts.size ? "Seçtiğin yayıncının bu tarihte klibi yok" : V.rooms.size ? "Bu tarihte seçtiğin odaya klip atılmamış" : one && V.from === t ? "Bugün henüz klip yok" : "Bu tarihte klip yok"}</b>${back}</div>`;
+  else html = `<div class="empty">${mascot()}<b>${V.sts.size ? "Seçtiğin yayıncının bu tarihte klibi yok" : noKick() ? "Bu tarihte seçtiğin odaya klip atılmamış" : one && V.from === t ? "Bugün henüz klip yok" : "Bu tarihte klip yok"}</b>${back}</div>`;
   part("grid", html);
 }
 
@@ -474,11 +476,11 @@ function filters() {
   $("#ff").onclick = (e) => { const b = e.target.closest("[data-k]"), o = e.target.closest("[data-room]"), r = e.target.closest("[data-role]"), k = e.target.closest("[data-cat]"); if (k) { const c = k.dataset.cat; if (!c) V.cats.clear(); else V.cats.has(c) ? V.cats.delete(c) : V.cats.add(c); } else if (r) V.roles.has(r.dataset.role) ? V.roles.delete(r.dataset.role) : V.roles.add(r.dataset.role); else if (o) pickRoom(o.dataset.room); else if (b) { V[b.dataset.k] = b.dataset.k === "min" ? +b.dataset.v : b.dataset.v; if (b.dataset.k === "sort") store.set("sort", V.sort); } else if (e.target.closest("[data-clear]")) clearFilters(); else return; V.shown = 48; draw(); render(); };
   $("#ff").onchange = (e) => { V[e.target.dataset.t] = e.target.checked; draw(); render(); };
 }
-// Kaynak: "" hepsi, "kick" yalnızca takip edilenler, "*" bütün odalar, oda kimliği o oda (birkaçı birlikte seçilebilir).
+// Kaynak: "" hepsi, "kick" takip edilenler, "*" bütün odalar, oda kimliği o oda. Her dokunuş yalnızca kendisini açar ya da kapatır.
 function pickRoom(id) {
   const had = V.rooms.size === S.rooms.size;
-  V.kick = id === "kick"; V.shown = 48;
-  if (!id || V.kick) V.rooms.clear(); else if (id === "*") V.rooms = new Set(had ? [] : S.rooms.keys()); else V.rooms.has(id) ? V.rooms.delete(id) : V.rooms.add(id);
+  V.shown = 48;
+  if (!id) { V.kick = false; V.rooms.clear(); } else if (id === "kick") V.kick = !V.kick; else if (id === "*") V.rooms = new Set(had ? [] : S.rooms.keys()); else V.rooms.has(id) ? V.rooms.delete(id) : V.rooms.add(id);
 }
 const clearFilters = () => Object.assign(V, { kick: false, rooms: new Set(), roles: new Set(), min: 0, len: "", cats: new Set(), hideFav: false, hideUsed: false, hideMature: false });
 
