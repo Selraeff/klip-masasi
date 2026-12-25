@@ -98,6 +98,13 @@ export async function del(table, id) {
   try { await backend.remove(table, id); } catch (e) { if (old) S[table].set(id, old); render(); oops(e); }
 }
 
+/** Klibi (ya da Discord videosunu) herkesten kaldırır; yeniden toplansa da görünmez. */
+export async function hide(id) {
+  const row = { id, person_id: S.me, at: Date.now() };
+  S.hidden.set(id, row); render();
+  try { await backend.ignore("hidden", row); return true; } catch (e) { S.hidden.delete(id); render(); oops(e); return false; }
+}
+
 // Projeyle birlikte Drive'daki videosu ve yalnızca onda kullanılan kendi medyası da silinir.
 export async function delProject(id) {
   const old = S.projects.get(id);
@@ -117,7 +124,7 @@ export const roomLabel = (n) => String(n || "").replace(/^[^\p{L}\p{N}]+|[^\p{L}
 export const streamerName = (c) => (isMedia(c) ? `${c.kind === "image" ? "Görsel" : "Video"}, ${S.people.get(c.added_by)?.name || c.creator || "ekip"}` : streamer(c)?.name || "Yayıncı");
 export const activeStreamers = () => vals("streamers").filter((s) => s.active).sort((a, b) => a.name.localeCompare(b.name, "tr"));
 export const liveFav = (f) => !f.expires || f.expires > Date.now();
-export const listFavs = (id) => vals("favs").filter((f) => f.list_id === id && liveFav(f) && S.clips.has(f.clip_id));
+export const listFavs = (id) => vals("favs").filter((f) => f.list_id === id && liveFav(f) && S.clips.has(f.clip_id) && !S.hidden.has(f.clip_id));
 export const clipFavs = (cid) => vals("favs").filter((f) => f.clip_id === cid && liveFav(f));
 export const projectItems = (pid) => vals("items").filter((i) => i.project_id === pid).sort((a, b) => a.pos - b.pos || (a.id < b.id ? -1 : 1));
 export const span = (i) => i.end_s - i.start_s;

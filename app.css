@@ -165,3 +165,13 @@ input[type=range].vol { width: 100%; height: 46px; accent-color: var(--main); }
 /* fotoğraf yüklenemezse altındaki baş harf görünür */
 #who .ring > b { position: absolute; inset: 0; display: grid; place-items: center; color: inherit; } #who .ring img { position: relative; background: var(--bg); }
 .thumb.plain { background: var(--soft); display: grid; place-items: center; color: var(--main); } .thumb.plain .i { width: 34px; height: 34px; }
+/* klip silme çarpısı */
+.pic { position: relative; } .clip.top .pic { grid-column: 1/-1; } @media (min-width: 720px) { .clip .pic { grid-column: 1/-1; } }
+.gone { position: absolute; right: 0; top: 0; width: 44px; height: 44px; display: grid; place-items: center; } .gone span { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: rgb(33 5 17 / .72); color: #fff; } .gone:hover span { background: var(--main); color: var(--on-main); } .gone .i { width: 15px; height: 15px; stroke-width: 3.4; }
+.clip.top .gone { right: 8px; top: 8px; } .clip.top .gone span { width: 34px; height: 34px; } .clip.top .gone .i { width: 18px; height: 18px; }
+/* roller: filtrede yuvarlak, yayıncıda renkli etiket */
+.whos.flow { flex-wrap: wrap; margin: 0; padding: 12px 4px 4px; gap: 14px 12px; overflow: visible; }
+.rolesof { display: flex; flex-wrap: wrap; gap: 5px; padding: 4px 0; text-align: left; } .rolesof span { font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 99px; background: color-mix(in srgb, var(--c) 34%, var(--bg)); } .rolesof .more { background: var(--soft); display: inline-flex; align-items: center; gap: 3px; } .rolesof .more .i { width: 13px; height: 13px; stroke-width: 3.4; }
+.dot { width: 34px; height: 34px; border-radius: 50%; background: var(--c); flex: none; }
+/* video beklerken dönen işaret */
+.vbox { position: relative; } .loading::after { content: ""; position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px; border-radius: 50%; border: 6px solid rgb(255 255 255 / .3); border-top-color: #fff; animation: spin .8s linear infinite; pointer-events: none; filter: drop-shadow(0 0 6px rgb(0 0 0 / .6)); }

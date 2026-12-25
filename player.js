@@ -2,22 +2,64 @@
 const URL_HLS = "https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.light.min.mjs";
 const native = (v) => /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent) && !!v.canPlayType("application/vnd.apple.mpegurl");
 let lib = null;
-const players = new WeakMap();
+const players = new WeakMap(), guards = new WeakMap();
+
+/** Telefonda bir parçanın isteği takılırsa görüntü donar ve elle ileri geri sarana kadar öyle kalırdı.
+ *  Bekleme varken ekranda işaret döner; veri gelmiyorsa takılan istek kendiliğinden yenilenir.
+ *  loaded(): inen bayt sayısı (bilinmiyorsa null), retry(kaçıncı): yeniden dene. */
+function guard(video, limit, loaded, retry) {
+  const box = video.parentElement;
+  let pos = -1, bytes = -1, moved = Date.now(), alive = moved, tries = 0;
+  const live = () => { alive = Date.now(); };
+  video.addEventListener("progress", live); video.addEventListener("seeking", live);
+  const timer = setInterval(() => {
+    if (!video.isConnected) return stop();
+    const t = Date.now(), at = video.currentTime, n = loaded();
+    const waiting = !video.ended && !video.error && (video.seeking || (!video.paused && at === pos));
+    if (n !== null && n !== bytes) { bytes = n; alive = t; }
+    if (!waiting) { moved = alive = t; tries = 0; }
+    pos = at;
+    box?.classList.toggle("loading", waiting && t - moved > 350);
+    if (waiting && !document.hidden && tries < 6 && (t - alive > limit || (n === null && t - moved > 3 * limit * (tries + 1)))) { alive = t; retry(++tries); }
+  }, 200);
+  const stop = () => { clearInterval(timer); video.removeEventListener("progress", live); video.removeEventListener("seeking", live); box?.classList.remove("loading"); };
+  guards.set(video, stop);
+}
+const inBuffer = (v) => { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 0.05 && v.buffered.end(i) > v.currentTime + 0.5) return true; return false; };
+const nudge = (v) => { v.currentTime = Math.max(0, Math.min(v.currentTime + 0.05, (v.duration || Infinity) - 0.1)); };
 
 // own: kendi videon, {text: oynatma listesi, auth: okuma izni}. Dosya Drive'da kapalı durduğu için her istek izinle gider.
 export async function attach(video, url, onError = () => {}, own = null) {
-  players.get(video)?.destroy(); players.delete(video);
+  detach(video);
   video.dataset.src = url; video.onerror = null;
-  if (native(video) && !own) { video.onerror = onError; video.src = url; return; }
+  if (native(video) && !own) {
+    video.onerror = onError; video.src = url;
+    guard(video, 4000, () => null, (n) => {
+      if (n % 2 || !video.duration) return video.duration ? nudge(video) : video.load();
+      const at = video.currentTime, play = !video.paused; // dürtmek yetmedi: baştan açıp aynı yerden sürdür
+      video.addEventListener("loadedmetadata", () => { if (video.dataset.src !== url) return; video.currentTime = at; if (play) video.play().catch(() => {}); }, { once: true });
+      video.load();
+    });
+    return;
+  }
   try {
     const Hls = (await (lib ||= import(URL_HLS))).default;
     if (video.dataset.src !== url || !video.isConnected) return; // bu arada başka klibe geçildi
     if (!Hls.isSupported()) { if (own) return onError(); video.onerror = onError; video.src = url; return; }
-    const h = new Hls({ maxBufferLength: 20, backBufferLength: 30, ...(own && { xhrSetup: async (x, to) => { if (to.startsWith("blob:")) return; const h = await own.auth(); if (!x.readyState) x.open("GET", to, true); for (const k in h) x.setRequestHeader(k, h[k]); } }) });
+    const policy = structuredClone(Hls.DefaultConfig.fragLoadPolicy); policy.default.maxTimeToFirstByteMs = own ? 10000 : 5000;
+    const h = new Hls({ maxBufferLength: 30, backBufferLength: 60, fragLoadPolicy: policy, ...(own && { xhrSetup: async (x, to) => { if (to.startsWith("blob:")) return; const h = await own.auth(); if (!x.readyState) x.open("GET", to, true); for (const k in h) x.setRequestHeader(k, h[k]); } }) });
     players.set(video, h);
-    let healed = false;
-    h.on(Hls.Events.ERROR, (_, e) => { if (!e.fatal) return; if (e.type === Hls.ErrorTypes.MEDIA_ERROR && !healed) { healed = true; h.recoverMediaError(); } else { h.destroy(); onError(); } });
+    let healed = false, frag = null, done = 0, lost = 0;
+    h.on(Hls.Events.FRAG_LOADING, (_, e) => { frag = e.frag; });
+    h.on(Hls.Events.FRAG_LOADED, (_, e) => { done += e.frag.stats.loaded; frag = null; lost = 0; });
+    h.on(Hls.Events.ERROR, (_, e) => {
+      if (!e.fatal) return;
+      if (e.type === Hls.ErrorTypes.MEDIA_ERROR && !healed) { healed = true; h.recoverMediaError(); }
+      else if (e.type === Hls.ErrorTypes.NETWORK_ERROR && e.frag && lost++ < 3) setTimeout(() => { if (players.get(video) === h) h.startLoad(video.currentTime); }, 1000 * lost); // internet kısa süre gitti
+      else { detach(video); onError(); }
+    });
     h.loadSource(own ? URL.createObjectURL(new Blob([own.text], { type: "application/vnd.apple.mpegurl" })) : url); h.attachMedia(video);
+    guard(video, own ? 9000 : 3000, () => done + (frag?.stats.loaded || 0), () => { if (inBuffer(video)) nudge(video); else if (h.levels.length) { h.stopLoad(); h.startLoad(video.currentTime); } });
   } catch { lib = null; onError(); }
 }
-export function detach(video) { if (!video) return; players.get(video)?.destroy(); players.delete(video); }
+export function detach(video) { if (!video) return; guards.get(video)?.(); guards.delete(video); players.get(video)?.destroy(); players.delete(video); }

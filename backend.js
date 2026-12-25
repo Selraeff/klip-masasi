@@ -4,7 +4,7 @@ import { makeDiscord } from "./discord.js";
 
 const config = (await import("./config.js")).default;
 export const isLocal = config.mode === "yerel";
-export const TABLES = ["people", "settings", "streamers", "roles", "lists", "favs", "projects", "items", "activity", "videos", "renders", "rooms"];
+export const TABLES = ["people", "settings", "streamers", "roles", "lists", "favs", "projects", "items", "activity", "videos", "renders", "rooms", "hidden"];
 
 export const backend = isLocal ? await localBackend() : await supabaseBackend();
 
@@ -25,6 +25,7 @@ async function localBackend() {
   const enter = async (name, args) => { const r = await post("rpc", { name, args }); token = r.token; localStorage.setItem(slot, token); return "active"; };
   const kick = makeKick((url) => post("kick", { url }), {
     fetches: (sids, a, b) => db("fetches", "list", { where: [["streamer_id", "in", sids], ["day", "gte", a], ["day", "lte", b]] }),
+    busy: async (sids, since) => [...new Set((await db("clips", "list", { where: [["streamer_id", "in", sids], ["created", "gte", since]] })).map((c) => c.streamer_id))],
     saveClips: (rows) => db("clips", "upsert", { rows }), saveFetches: (rows) => db("fetches", "upsert", { rows }), saveStreamer: (row) => db("streamers", "ignore", { rows: [row] }),
   });
   const discord = makeDiscord((path) => post("discord", { path }), {
@@ -105,14 +106,14 @@ async function supabaseBackend() {
     drive: (action, args) => call("drive", action, args, "Drive bağlantısına ulaşılamadı. İnternetini kontrol et."),
     async dropProject(id) { ok(await sb.rpc("drop_project", { p_id: id })); },
     async list(t, where = []) {
-      const all = [];
-      for (let at = 0; ; at += 1000) { // Supabase tek seferde en çok 1000 satır verir
+      const part = async (at) => { // Supabase tek seferde en çok 1000 satır verir
         let q = sb.from(t).select("*");
         for (const [c, op, v] of where) q = q[op](c, v);
-        const rows = ok(await q.order("id").range(at, at + 999));
-        all.push(...rows);
-        if (rows.length < 1000) return all;
-      }
+        return ok(await q.order("id").range(at, at + 999));
+      };
+      const all = await part(0);
+      for (let at = 1000; all.length === at; at += 4000) all.push(...(await Promise.all([0, 1000, 2000, 3000].map((n) => part(at + n)))).flat());
+      return all;
     },
     async insert(t, rows) { ok(await sb.from(t).insert(rows)); },
     async upsert(t, rows) { ok(await sb.from(t).upsert(rows)); },
