@@ -350,7 +350,7 @@ function drawStreamers() {
 
 const SOC = { discord: ["Discord", "#5865f2"], instagram: ["Instagram", "#d62f7f"], youtube: ["YouTube", "#e02f2f", "yt"], twitter: ["X (Twitter)", "#111"], tiktok: ["TikTok", "#111"], facebook: ["Facebook", "#1877f2"], twitch: ["Twitch", "#9146ff", "link"], telegram: ["Telegram", "#2496d3", "link"], whatsapp: ["WhatsApp", "#1c9d50", "link"], steam: ["Steam", "#2a475e", "link"], spotify: ["Spotify", "#168a41", "link"] };
 const linked = (t) => String(t).split(/(https?:\/\/[^\s<>"')\]]+)/).map((x, i) => (i % 2 ? `<a class="lnk" href="${esc(x)}" target="_blank" rel="noopener noreferrer">${esc(x.replace(/^https?:\/\/(www\.)?/, ""))}</a>` : esc(x))).join("");
-const profiles = new Map(); // beş dakika hatırlanır, Kick'e boşuna sorulmaz
+const profiles = new Map(Object.entries(store.get("profs", {})).map(([k, v]) => [+k, v])); // bu cihazda hatırlanır: ikinci açılışta hemen görünür, beş dakikadan eskiyse arkada tazelenir
 async function profile(id) {
   const s = S.streamers.get(id); if (!s) return;
   sheet(s.name, `<div class="stack prof"><div id="pt" class="stack"></div><div id="prp"></div><div id="pf" class="stack"></div></div>`, unlive);
@@ -369,20 +369,27 @@ async function profile(id) {
     el.querySelector("input").focus();
   };
   if (!s.rp && !s.rp_lock) backend.kick("characters", { ids: [id] }).catch(() => {}); // sonuç canlı gelir
-  const draw = (p, bad) => {
+  let last = "";
+  const draw = (p, bad, busy) => {
     const about = p && (p.bio || p.accounts.length || p.panels.length);
-    $("#pt").innerHTML = `<div><div class="ban" ${p?.banner ? `style="background-image:url('${esc(encodeURI(p.banner))}')"` : ""}></div><div class="top"><img class="ava" src="${esc(p?.avatar || s.avatar)}" alt=""><p class="grow small">${p ? `<b>${count(p.followers)} takipçi</b>${p.verified ? " · Onaylı" : ""}${p.live ? `<br><span style="color:var(--main);font-weight:800">Şu an yayında</span>${p.live.viewers ? ` · ${count(p.live.viewers)} izleyici` : ""}` : ""}` : ""}</p></div></div>
+    const top = `<div><div class="ban" ${p?.banner ? `style="background-image:url('${esc(encodeURI(p.banner))}')"` : ""}></div><div class="top"><img class="ava" src="${esc(p?.avatar || s.avatar)}" alt=""><p class="grow small">${p ? `<b>${count(p.followers)} takipçi</b>${p.verified ? " · Onaylı" : ""}${p.live ? `<br><span style="color:var(--main);font-weight:800">Şu an yayında</span>${p.live.viewers ? ` · ${count(p.live.viewers)} izleyici` : ""}` : ""}` : ""}</p></div></div>
       <div class="two"><button class="btn main" data-a="clipsOf" data-id="${id}">${icon("clip")} Klipleri</button><a class="btn" href="https://kick.com/${esc(s.slug)}" target="_blank" rel="noopener noreferrer">${icon("link")} Kick'te aç</a></div>`;
-    box.innerHTML = `${bad ? `<p class="note warn">${esc(bad)}</p><button class="btn wide" data-a="profile" data-id="${id}">Yeniden dene</button>` : !p ? `<p class="dim"><i class="busy"></i> Profil geliyor</p>` : ""}
+    const body = `${bad ? `<p class="note warn">${esc(bad)}</p><button class="btn wide" data-a="profile" data-id="${id}">Yeniden dene</button>` : !p ? `<p class="dim"><i class="busy"></i> Profil geliyor</p>` : ""}
       ${p?.bio ? `<div><h3>Hakkında</h3><p class="about">${linked(p.bio)}</p></div>` : ""}
       ${p?.accounts.length ? `<div><h3>Hesapları</h3><div class="stack" style="gap:8px">${p.accounts.map((a) => { const [n, c, ic] = SOC[a.k], sub = [a.text, a.members ? count(a.members) + " üye" : ""].filter(Boolean).join(" · "), t = `<span class="soc" style="--c:${c}">${icon(ic || a.k)}</span><span style="flex:1;min-width:0"><b class="cut" style="display:block">${n}${a.members ? " sunucusu" : ""}</b>${sub ? `<span class="small dim cut" style="display:block">${esc(sub)}</span>` : ""}</span>`; return a.url ? `<a class="pick" href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${t}${icon("right")}</a>` : `<div class="pick">${t}</div>`; }).join("")}</div></div>` : ""}
       ${p?.panels.length ? `<div><h3>Kanal sayfasından</h3><div class="panes">${p.panels.map((x) => { const img = x.image ? `<img src="${esc(x.image)}" alt="${esc(x.title)}" loading="lazy">` : ""; return `<div class="pane">${img && x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(x.title || x.link)}">${img}</a>` : img}${x.title || x.text || (x.link && !img) ? `<div>${x.title ? `<b>${esc(x.title)}</b>` : ""}${x.text ? `<p class="small about">${linked(x.text)}</p>` : ""}${x.link && !img ? `<p class="small">${linked(x.link)}</p>` : ""}</div>` : ""}</div>`; }).join("")}</div></div>` : ""}
-      ${p && !about ? `<p class="dim">Kick profiline yazı veya hesap eklememiş.</p>` : ""}`;
+      ${busy ? `<p class="dim"><i class="busy"></i> Devamı geliyor</p>` : p && !about ? `<p class="dim">Kick profiline yazı veya hesap eklememiş.</p>` : ""}`;
+    if (last !== top) $("#pt").innerHTML = last = top;
+    if (box.dataset.h !== body) { box.dataset.h = body; box.innerHTML = body; } // aynısı yeniden çizilip titremesin
   };
-  if (old && Date.now() - old.at < 300000) return draw(old.p);
-  draw(null);
-  try { const p = await backend.kick("profile", { slug: s.slug }); profiles.set(id, { at: Date.now(), p }); if (box.isConnected) draw(p); }
-  catch (e) { if (box.isConnected) draw(null, e.message); }
+  const age = old ? Date.now() - old.at : Infinity;
+  draw(old ? { ...old.p, live: age < 300000 ? old.p.live : null } : null);
+  if (age < 300000) return;
+  try {
+    const p = await backend.profile(s.slug, (part) => { if (!old && box.isConnected) draw(part, "", true); });
+    profiles.set(id, { at: p.half ? 0 : Date.now(), p }); store.set("profs", Object.fromEntries([...profiles].sort((x, y) => y[1].at - x[1].at).slice(0, 60)));
+    if (box.isConnected) draw(p);
+  } catch (e) { if (box.isConnected && !old) draw(null, e.message); }
 }
 
 // ---- ekip ----

@@ -17,6 +17,9 @@ async function patient(input, init = {}) {
 export const TABLES = ["people", "settings", "streamers", "roles", "lists", "favs", "projects", "items", "activity", "videos", "renders", "rooms", "hidden"];
 
 export const backend = isLocal ? await localBackend() : await supabaseBackend();
+// Profil doğrudan bu cihazdan sorulur; klip toplayan sunucunun sırasını beklemez. Olmazsa sunucudan istenir.
+const near = makeKick(async (url) => { const r = await fetch(url, { credentials: "omit", signal: AbortSignal.timeout(5000) }); return { status: r.status, json: r.ok ? await r.json() : null, wait: 0 }; }, {}, 0);
+backend.profile = (slug, step) => near.profile({ slug }, step).catch((e) => { if (e.gone) throw e; return backend.kick("profile", { slug }); });
 
 async function localBackend() {
   // ?k=2 ile aynı tarayıcıda ikinci kişi denenebilir.

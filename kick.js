@@ -132,7 +132,8 @@ const toRow = (x) => ({
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 // get(url) -> {status, json, wait: Kick'in istediği bekleme (ms)}; db -> {fetches(sids, days), busy(sids, ms): o andan beri klibi olanlar, nameless(ids, ms): karakter adına o andan beri bakılmamış ve kilitlenmemiş en çok 8 yayıncı, saveName(id, {rp, rp_at}): kilitliyse dokunmaz, saveClips(rows), saveFetches(rows), saveStreamer(row)}
-export function makeKick(get, db) {
+/** most: geri çevrilen istek kaç kez daha denensin */
+export function makeKick(get, db, most = 3) {
   const refused = new Set(); // son başarılı yanıttan beri geri çevrilen adresler
   let quietUntil = 0, strict = false, lane = Promise.resolve();
   // Kick kısa sürede çok istek gelince hepsini geri çeviriyor (403/429). O zaman herkes bekler, sonra tek tek yoklanır.
@@ -149,7 +150,7 @@ export function makeKick(get, db) {
       if (r?.status === 404) throw gone("Kick'te böyle bir kanal veya klip bulunamadı.");
       const slow = r?.status === 403 || r?.status === 429;
       if (slow) { strict = true; refused.add(url); }
-      if (tries < (r ? 3 : 1) && !(r?.wait > 6000)) { // hiç yanıt gelmeyen istek uzun sürer; onu bir kez dener, sonraki tura bırakırız
+      if (tries < (r ? most : Math.min(most, 1)) && !(r?.wait > 6000)) { // hiç yanıt gelmeyen istek uzun sürer; onu bir kez dener, sonraki tura bırakırız
         const ms = r?.wait || (slow ? 900 : 400) * 2 ** tries + Math.random() * 400;
         if (slow) quietUntil = Math.max(quietUntil, Date.now() + ms); else await sleep(ms);
         continue;
@@ -197,9 +198,15 @@ export function makeKick(get, db) {
       return { id: d.id, slug: d.slug, name: d.user?.username || d.slug, avatar: d.user?.profile_pic || null };
     },
     /** Kick profili: hakkında yazısı, sosyal hesaplar, kanal sayfasındaki panolar. Yayıncının koymadığı hiç dönmez. */
-    async profile({ slug }) {
+    async profile({ slug }, step = () => {}) { // step: hazır olan kısım beklemeden gösterilsin
       slug = slugOf(slug);
-      const [d, links] = await Promise.all([ask(`https://kick.com/api/v2/channels/${slug}/info`), ask(`https://kick.com/api/v2/channels/${slug}/links`).catch(() => [])]);
+      const more = ask(`https://kick.com/api/v2/channels/${slug}/links`).catch(() => null), d = await ask(`https://kick.com/api/v2/channels/${slug}/info`);
+      step(await this.card(d, [], false));
+      const links = await more;
+      if (links?.length) step(await this.card(d, links, false));
+      return { ...(await this.card(d, links, true)), half: !links };
+    },
+    async card(d, links, names) {
       const u = d.user || {}, bio = String(u.bio || "").trim().slice(0, 2000);
       const panels = (Array.isArray(links) ? links : []).sort((a, b) => a.order - b.order).slice(0, 30).map((p) => ({
         title: String(p.title || "").trim().slice(0, 120), text: String(p.description || "").replace(/\[([^\]]*)\]\((https?:[^)\s]+)\)/g, "$1 $2").replace(/^#+\s*|\*\*|__/gm, "").trim().slice(0, 2000),
@@ -211,6 +218,7 @@ export function makeKick(get, db) {
       // Discord davetinin hangi sunucuya gittiğini Discord'un açık adresi söyler; süresi geçmiş davet gösterilmez.
       const servers = new Set(), real = await Promise.all(accounts.slice(0, 20).map(async (a) => {
         if (a.k !== "discord" || !a.code) return a;
+        if (!names) return { k: a.k, url: "https://discord.gg/" + encodeURIComponent(a.code), text: "" };
         const r = await get(`https://discord.com/api/v10/invites/${encodeURIComponent(a.code)}?with_counts=true`).catch(() => null), g = r?.json?.guild;
         if (g) return { k: a.k, url: "https://discord.gg/" + encodeURIComponent(a.code), text: g.name, members: r.json.approximate_member_count || 0, server: g.id };
         return r?.status === 404 ? (a.bare ? { k: a.k, url: null, text: a.code } : null) : { k: a.k, url: "https://discord.gg/" + encodeURIComponent(a.code), text: a.bare ? a.code : "" };
