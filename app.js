@@ -434,6 +434,7 @@ function drawTeam() {
     <div><div class="dayhead"><h2>Kişiler</h2></div><div class="stack" style="gap:8px">${vals("people").filter((p) => p.status !== "blocked").sort((a, b) => a.created - b.created).map((p) => { const at = (S.presence[p.id] || []).map((x) => S.projects.get(x)?.name).filter(Boolean)[0]; return `<div class="pick">${face(p, isOn(p.id))}<div style="flex:1;min-width:0"><b>${esc(p.name)}</b><p class="small dim cut">${isOn(p.id) ? (at ? esc(at) + " projesinde" : "Çevrimiçi") : "Çevrimdışı"}</p></div></div>`; }).join("")}</div></div>
     <div><div class="dayhead"><h2>Discord</h2></div>${S.rooms.size ? `<button class="pick" data-a="dcOpen"><span style="color:#7d8bff;padding-left:8px">${icon("chat")}</span><span style="flex:1;min-width:0"><b>${S.rooms.size} oda izleniyor</b><br><span class="small dim cut" style="display:block">${esc(roomList().map((r) => "#" + roomLabel(r.name)).join(", "))}</span></span></button>` : `<p class="dim">Henüz oda seçilmedi. Yönetici odaları yönetim panelinden seçince atılan klipler Klipler sayfasında görünür.</p>`}</div>
     <div><div class="dayhead"><h2>YouTube</h2></div><button class="pick" data-a="ytSetup"><span style="color:var(--heart);padding-left:8px">${icon("yt")}</span><span style="flex:1"><b>${yt ? "Doğrudan yükleme açık" : "Doğrudan yüklemeyi aç"}</b><br><span class="small dim">${yt ? "Yükleyen kişi kendi YouTube hesabını seçer." : "Bir kez Google istemci kimliği girilir."}</span></span></button></div>
+    <div><div class="dayhead"><h2>Yönetim</h2></div><button class="pick" data-a="panelOpen"><span style="color:var(--heart);padding-left:8px">${icon("team")}</span><span style="flex:1"><b>Yönetim paneli</b><br><span class="small dim">Yöneticiler şifreyle açar, telefonuna kurar.</span></span></button></div>
     <button class="btn bad wide" data-a="signOut">Bu cihazdan çık</button>`);
 }
 
@@ -627,6 +628,18 @@ function ytSetup() {
   $("#yf").onsubmit = async (e) => { e.preventDefault(); const x = e.target.v.value.trim(); if (x && !/^[\w-]+\.apps\.googleusercontent\.com$/.test(x)) return toast("Bu bir istemci kimliğine benzemiyor."); if (x) await add("settings", { id: "yt_client_id", value: x }); else await del("settings", "yt_client_id"); await closeSheet(); toast("Kaydedildi"); };
 }
 
+// Panel ayrı bir uygulama olarak kurulur; şifre doğruysa bu üyeye özel anahtar aynı telefonda ona geçer.
+function panelOpen() {
+  const link = `<a class="btn main wide" href="${esc(new URL("../klip-masasi-yonetim/", location.href).href)}" target="_blank" rel="noopener">Paneli aç</a><p class="small dim">Telefonuna kurmak için gereken adım panelin üst kısmında yazar.</p>`;
+  if (localStorage.getItem("km-yonetim")) return sheet("Yönetim paneli", link);
+  sheet("Yönetim paneli", `<form id="pf" class="stack"><p>Ana yöneticinin verdiği şifreyi yaz.</p><label class="f">Yönetici şifresi<input type="password" name="v" required maxlength="64" autocomplete="off"></label><button class="btn main wide">Devam</button><p class="note warn hide" id="pferr"></p></form>`);
+  $("#pf").onsubmit = async (e) => {
+    e.preventDefault(); const f = e.target, b = f.querySelector("button"); b.disabled = true;
+    try { localStorage.setItem("km-yonetim", await backend.manager(f.v.value)); f.outerHTML = `<div class="stack">${link}</div>`; }
+    catch (x) { b.disabled = false; $("#pferr").textContent = x.message; $("#pferr").classList.remove("hide"); }
+  };
+}
+
 // ---- eylemler ----
 const actions = {
   shift: (d) => { const n = (Date.parse(V.to) - Date.parse(V.from)) / 86400000 + 1; const b = addDays(V.to, n * d.n); setRange(addDays(b > today() ? today() : b, 1 - n), b); },
@@ -661,7 +674,7 @@ const actions = {
     $("#cp").onsubmit = async (e) => { e.preventDefault(); e.submitter.disabled = true; const p = await newProject(e.target.n.value, e.target.fv?.checked ? favs : []); await closeSheet(); if (p) location.hash = "#/proje/" + p.id; };
   },
   dropStreamer: (d) => { const s = S.streamers.get(+d.id); patch("streamers", s.id, { active: false }); V.sts.delete(s.id); toast(`${s.name} takipten çıkarıldı`, "Geri al", () => patch("streamers", s.id, { active: true })); },
-  invite: inviteSheet, ytSetup, install: async () => { await installer.prompt(); installer = null; render(); },
+  invite: inviteSheet, ytSetup, panelOpen, install: async () => { await installer.prompt(); installer = null; render(); },
   signOut: () => confirmSheet("Çıkılsın mı?", "Kullanıcı adın ve şifrenle yeniden girebilirsin. Projeler ve favoriler silinmez.", "Çık", async () => { await backend.signOut(); location.hash = ""; location.reload(); }),
   ...editor.actions,
 };

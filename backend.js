@@ -56,6 +56,7 @@ async function localBackend() {
     session: () => post("rpc", { name: "me" }),
     register: (name, pass) => enter("register", { name, pass }), // deneme modunda onay beklenmez
     login: (name, pass) => enter("login", { name, pass }),
+    manager: async () => { throw new Error("Yönetim paneli deneme modunda açılmaz."); },
     signOut: async () => localStorage.removeItem(slot),
     driveFiles: location.origin + "/yerel/drive/files/",
     drive: (action, args = {}) => post("drive", { action, args }),
@@ -116,6 +117,11 @@ async function supabaseBackend() {
       if (r === "wrong") throw new Error("Kullanıcı adı ya da şifre yanlış.");
       if (r === "locked") throw new Error("Çok fazla yanlış deneme oldu. 10 dakika sonra yeniden dene.");
       return r;
+    },
+    async manager(pass) { // yönetim panelinin bu üyeye özel anahtarı
+      const r = ok(await sb.rpc("manager_login", { p_pass: pass }));
+      if (r.state === "ok") return r.key;
+      throw new Error({ badpass: "Yönetici şifresi yanlış.", locked: "Çok fazla yanlış deneme oldu. 10 dakika sonra yeniden dene.", none: "Ana yönetici henüz telefon için şifre belirlemedi.", banned: "Yöneticiliğin kapatılmış. Ana yöneticiyle konuş." }[r.state] || "Üyeliğin açık değil.");
     },
     async signOut() { await sb.rpc("leave"); await sb.auth.signOut(); },
     driveFiles: "https://www.googleapis.com/drive/v3/files/",
