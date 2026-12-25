@@ -34,8 +34,9 @@ async function localBackend() {
     mark: async (list, source) => { const at = new Map([...list].reverse().map((x) => [x.id, x.at])), rows = (await db("clips", "list", { where: [["id", "in", [...at.keys()]]] })).filter((c) => !c.source).map((c) => ({ ...c, source, posted: at.get(c.id) })); if (rows.length) await db("clips", "upsert", { rows }); },
     days: (ids) => db("room_days", "list", { where: [["room_id", "in", ids]] }), saveDay: (row) => db("room_days", "upsert", { rows: [row] }),
     posts: (room, a, b) => db("posts", "list", { where: [["room_id", "eq", room], ["at", "gte", a], ["at", "lt", b]] }),
+    known: async (ids) => (await db("clips", "list", { where: [["id", "in", ids]] })).map((c) => c.id),
     swapPosts: async (rows, drop) => { if (rows.length) await db("posts", "upsert", { rows }); for (const id of drop) await db("posts", "delete", { id }); },
-  }, async (id) => { if (!(await db("clips", "list", { where: [["id", "eq", id]] })).length) await kick.clip({ url: id }); });
+  }, (id) => kick.clip({ url: id }));
   return {
     session: () => post("rpc", { name: "me" }),
     register: (name, pass) => enter("register", { name, pass }), // deneme modunda onay beklenmez

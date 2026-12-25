@@ -3,7 +3,7 @@
 import { Fail, addDays, dayOf, dayStart } from "./kick.js";
 
 const EPOCH = 1420070400000, DAY = 86400000;
-const TODAY_EVERY = 60000, PAST_EVERY = 12 * 3600000;
+const TODAY_EVERY = 25000, PAST_EVERY = 12 * 3600000;
 const READ = 1024 + 65536; // odaları görme + mesaj geçmişini okuma
 const isId = (x) => /^\d{15,21}$/.test(String(x));
 
@@ -38,8 +38,8 @@ export function videosIn(m) {
 }
 const blank = (m) => [0, 19].includes(m.type) && !m.content && !["attachments", "embeds", "sticker_items", "components", "message_snapshots"].some((k) => m[k]?.length) && !m.poll;
 
-// get(yol, anahtar) -> {status, json}; clip(id) -> kayıtlı klip (yoksa Kick'ten alır);
-// db -> {conf(), saveConf(patch), rooms(), addRoom(row), dropRoom(id), mark([{id, at}], oda), days(ids), saveDay(row), posts(room, from, to), swapPosts(rows, dropIds)}
+// get(yol, anahtar) -> {status, json}; clip(id) -> klibi Kick'ten alıp kaydeder;
+// db -> {conf(), saveConf(patch), rooms(), addRoom(row), dropRoom(id), mark([{id, at}], oda), days(ids), saveDay(row), posts(room, from, to), swapPosts(rows, dropIds), known(klip kimlikleri) -> kayıtlı olanlar}
 export function makeDiscord(get, db, clip) {
   let conf = {};
   const load = async () => (conf = (await db.conf()) || {});
@@ -56,48 +56,63 @@ export function makeDiscord(get, db, clip) {
     }
   }
 
-  async function toPosts(room, msgs, old, now) {
-    const jobs = [], rows = [];
+  // Linkler, dosyalar ve bilinen klipler hemen kaydedilir; yeni klipler Kick'ten geldikçe eklenir. Dönen: Kick'ten henüz alınamayan klip sayısı.
+  async function savePosts(room, name, msgs, old, now, soft) {
+    const jobs = [], later = [], keep = new Set(); let missing = 0, got = 0, cut = false;
+    const put = async (rows, drop = []) => {
+      const fresh = rows.filter((r) => r.clip_id && !old.has(r.id)).sort((a, b) => a.at - b.at).map((r) => ({ id: r.clip_id, at: r.at }));
+      if (fresh.length) await db.mark(fresh, "#" + name); // klip hangi odaya, ne zaman atıldığını hep hatırlasın
+      rows = rows.filter((r) => { const b = old.get(r.id); return !b || b.kind !== r.kind || (b.title || null) !== r.title; }); // değişmeyen yeniden yazılmaz
+      if (rows.length || drop.length) await db.swapPosts(rows, drop);
+    };
     for (const m of msgs) for (const [n, v] of videosIn(m).entries()) jobs.push({ m, v, id: `${m.id}:${v.kind === "file" ? "f" + v.n : n}` });
+    const clips = [...new Set(jobs.map((j) => j.v.clip).filter(Boolean))], known = new Set(clips.length ? await db.known(clips) : []), ready = [];
+    for (const { m, v, id } of jobs) {
+      const at = timeOf(m.id), before = old.get(id); keep.add(id);
+      const row = { id, room_id: room, author: String(m.member?.nick || m.author?.global_name || m.author?.username || "Discord").slice(0, 80), at, kind: v.kind, clip_id: null, url: v.url || null, title: v.title || null, thumb: v.thumb || null };
+      if (v.kind === "clip") {
+        // Silinmiş klip bağlantı olarak kalır; yeni atılmışsa Kick'te hazır olana kadar yeniden denenir.
+        if (before?.kind === "link" && now - at > 3600000) Object.assign(row, { kind: "link", title: before.title });
+        else if (known.has(v.clip)) Object.assign(row, { clip_id: v.clip, url: null });
+        else { later.push({ row, id: v.clip }); continue; }
+      }
+      ready.push(row);
+    }
+    await put(ready, [...old.keys()].filter((id) => !keep.has(id)));
     const work = async () => {
-      for (let j; (j = jobs.shift());) {
-        const { m, v, id } = j, at = timeOf(m.id), before = old.get(id);
-        const row = { id, room_id: room, author: String(m.member?.nick || m.author?.global_name || m.author?.username || "Discord").slice(0, 80), at, kind: v.kind, clip_id: null, url: v.url || null, title: v.title || null, thumb: v.thumb || null };
-        if (v.kind === "clip") {
-          // Silinmiş klip bağlantı olarak kalır; yeni atılmışsa Kick'te hazır olana kadar yeniden denenir.
-          if (before?.kind === "link" && now - at > 3600000) Object.assign(row, { kind: "link", title: before.title });
-          else {
-            try { await clip(v.clip); row.clip_id = v.clip; row.url = null; }
-            catch (e) { if (!(e instanceof Fail) || !e.gone) throw e; Object.assign(row, { kind: "link", title: "Kick'ten silinmiş klip" }); }
-          }
+      for (let j; (j = later.shift());) {
+        if (Date.now() > soft) { missing += later.splice(0).length + 1; cut = true; return; }
+        const { row } = j;
+        try { await clip(j.id); Object.assign(row, { clip_id: j.id, url: null }); }
+        catch (e) {
+          if (!(e instanceof Fail)) throw e;
+          if (!e.gone) { missing++; if (e.limit) missing += later.splice(0).length; continue; } // Kick şu an vermiyor; gün bitmiş sayılmaz, sonraki turda yeniden istenir
+          Object.assign(row, { kind: "link", title: "Kick'ten silinmiş klip" });
         }
-        rows.push(row);
+        await put([row]); got++;
       }
     };
-    await Promise.all([work(), work(), work()]);
-    return rows;
+    await Promise.all([work(), work(), work(), work()]);
+    return { missing, more: cut && got > 0 }; // süre bittiyse kalanı hemen sonraki çağrıda sürer
   }
 
   // Yeniden eskiye okur; biten her gün hemen kaydedilir, yarıda kalırsa oradan sürer.
-  async function syncRoom(room, name, first, last, deadline) {
-    const now = Date.now(); let day = last, held = [], before = idAt(dayStart(addDays(last, 1))), read = 0, empty = 0;
+  async function syncRoom(room, name, first, last, soft, deadline) {
+    const now = Date.now(); let missing = 0, more = false, day = last, held = [], before = idAt(dayStart(addDays(last, 1))), read = 0, empty = 0;
     for (;;) {
-      if (Date.now() > deadline) return false;
+      if (Date.now() > deadline) return { done: false, missing };
       const page = await ask(`/channels/${room}/messages?limit=100&before=${before}`);
       held.push(...page); read += page.length; empty += page.filter(blank).length;
       if (read && read === empty) throw new Fail("Bot mesajların içini okuyamıyor. Discord'da “Message Content Intent” ayarını aç.");
       const end = page.length < 100, oldest = page.length ? timeOf(page.at(-1).id) : 0;
       while (day >= first && (end || oldest < dayStart(day))) {
         const lo = dayStart(day), hi = dayStart(addDays(day, 1)), old = new Map((await db.posts(room, lo, hi)).map((p) => [p.id, p]));
-        const rows = await toPosts(room, held.filter((m) => { const t = timeOf(m.id); return t >= lo && t < hi; }), old, now), keep = new Set(rows.map((r) => r.id));
-        const fresh = rows.filter((r) => r.clip_id && !old.has(r.id)).sort((a, b) => a.at - b.at).map((r) => ({ id: r.clip_id, at: r.at }));
-        if (fresh.length) await db.mark(fresh, "#" + name); // klip hangi odaya, ne zaman atıldığını hep hatırlasın
-        await db.swapPosts(rows, [...old.keys()].filter((id) => !keep.has(id)));
-        await db.saveDay({ id: `${room}:${day}`, room_id: room, at: now });
+        const r = await savePosts(room, name, held.filter((m) => { const t = timeOf(m.id); return t >= lo && t < hi; }), old, now, soft); missing += r.missing; more ||= r.more;
+        if (!r.missing) await db.saveDay({ id: `${room}:${day}`, room_id: room, at: now });
         held = held.filter((m) => timeOf(m.id) < lo); day = addDays(day, -1);
-        if (Date.now() > deadline && day >= first) return false;
+        if (Date.now() > deadline && day >= first) return { done: false, missing };
       }
-      if (end || day < first) return true;
+      if (end || day < first) return { done: !more, missing };
       before = page.at(-1).id;
     }
   }
@@ -165,16 +180,18 @@ export function makeDiscord(get, db, clip) {
           if (d > last) break;
         }
       }
-      const deadline = now + 40000, errors = {}; let more = false;
+      // Bugün önce okunur; birkaç saniyede bir ara sonuç dönsün ki gelenler ekrana düşsün.
+      jobs.sort((a, b) => (b[3] === today) - (a[3] === today));
+      const soft = now + 5000, deadline = now + 25000, errors = {}; let more = false, late = 0;
       const worker = async () => {
         for (let j; (j = jobs.shift());) {
-          if (Date.now() > deadline) { more = true; return; }
-          try { if (!(await syncRoom(...j, deadline))) more = true; }
+          if (Date.now() > soft) { more = true; return; }
+          try { const r = await syncRoom(...j, soft, deadline); late += r.missing; if (!r.done) more = true; }
           catch (e) { errors[j[0]] = e instanceof Fail ? e.message : "Discord klipleri alınamadı."; if (!(e instanceof Fail)) console.error(e); }
         }
       };
-      await Promise.all([worker(), worker()]);
-      return { more, errors };
+      await Promise.all(Array.from({ length: 6 }, worker));
+      return { more, late, errors }; // late: Kick'ten henüz alınamayan klip sayısı
     },
     /** Discord'dan projeye alınan videoya odasını yazar */
     async tag({ clip: id, room, id: post }) {

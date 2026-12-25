@@ -68,7 +68,7 @@ export function makeKick(get, db) {
       if (r?.status === 404) throw gone("Kick'te böyle bir kanal veya klip bulunamadı.");
       const slow = r?.status === 403 || r?.status === 429;
       if (slow) { strict = true; refused.add(url); }
-      if (tries < 3 && !(r?.wait > 6000)) {
+      if (tries < (r ? 3 : 1) && !(r?.wait > 6000)) { // hiç yanıt gelmeyen istek uzun sürer; onu bir kez dener, sonraki tura bırakırız
         const ms = r?.wait || (slow ? 900 : 400) * 2 ** tries + Math.random() * 400;
         if (slow) quietUntil = Math.max(quietUntil, Date.now() + ms); else await sleep(ms);
         continue;

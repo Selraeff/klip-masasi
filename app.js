@@ -70,11 +70,10 @@ const unlive = { closed: () => { refreshSheet = null; detach($("#sheet video"));
 // ---- klipler ----
 let loadNo = 0;
 const roomList = () => vals("rooms").sort((a, b) => roomLabel(a.name).localeCompare(roomLabel(b.name), "tr"));
-const inRange = (field) => [[field, "gte", dayStart(V.from)], [field, "lt", dayStart(addDays(V.to, 1))]];
 // Takip edilenlerin Kick klipleri ile Discord odalarına atılanlar birlikte gelir.
 async function loadClips() {
   const no = ++loadNo, fail = (e) => { if (no === loadNo) oops(e); };
-  V.busy = true; render();
+  V.busy = true; V.calm = false; render();
   await Promise.all([loadKick(no).catch(fail), loadPosts(no).catch(fail)]);
   if (no === loadNo) { V.busy = false; render(); }
 }
@@ -100,39 +99,44 @@ async function loadKick(no, quiet = false) {
     const got = r.lost ? [] : r.done || sids;
     if (got.length && !(await read(got))) return;
     if (!r.lost && !r.more && !errs.length) { V.errors.kick = {}; V.errors.stuck = false; return; }
-    if (!r.more || !got.length) bad++;
+    if (!r.more || !got.length) { bad++; V.calm = true; render(); } // yeniden denemeler sessizce sürer
     if (bad > (r.lost || r.more ? 4 : 2)) { if (r.lost) throw r.lost; V.errors.kick = r.errors; V.errors.stuck = r.more; if (errs.length) console.warn("Kick:", r.errors); return; }
     if (r.wait || !r.more || !got.length) await wait(r.wait || bad * 3000);
     if (no !== loadNo) return;
     going = sync();
   }
 }
-async function loadPosts(no) {
+/** quiet: sayfa açıkken arkada yenileme; yalnızca dün ve bugün yeniden okunur. */
+async function loadPosts(no, quiet = false) {
   for (const id of V.rooms) if (!S.rooms.has(id)) V.rooms.delete(id); // panelden kaldırılan oda
-  const ids = roomList().map((r) => r.id), key = V.from + V.to + ids;
+  const ids = roomList().map((r) => r.id), key = V.from + V.to + ids, first = quiet && V.postsFor === key ? [V.from, addDays(today(), -1)].sort()[1] : V.from, lo = dayStart(first);
   if (V.postsFor !== key) V.posts = [];
   if (!ids.length) { V.dcSts = []; return; }
-  const who = (rows) => rows.map((p) => S.clips.get(p.clip_id)?.streamer_id).filter(Boolean);
-  // Üst sıradaki yayıncılar seçilen güne göre değişmesin diye son 30 günde odalara klibi atılan herkes baştan bilinir.
-  if (V.dcFor !== String(ids)) {
+  const who = (rows) => rows.map((p) => S.clips.get(p.clip_id)?.streamer_id).filter(Boolean), faces = (rows) => { V.dcSts = [...new Set([...V.dcSts, ...who(rows)])]; store.set("dcs", V.dcSts); };
+  const sync = () => backend.discord("sync", { first, last: V.to }).catch((e) => ({ lost: e }));
+  let going = sync(), bad = 0; // Discord'a hemen sorulur; eldekiler bu sırada okunur
+  // Üst sıradaki yayıncılar için son 30 günde odalara klibi atılan herkes arkada öğrenilir; kimseyi bekletmez.
+  if (V.dcFor !== String(ids)) (async () => {
     const rows = await backend.list("posts", [["room_id", "in", ids], ["kind", "eq", "clip"], ["at", "gte", dayStart(addDays(today(), -29))]]);
     await needClips(rows.map((p) => p.clip_id));
-    if (no !== loadNo) return;
-    V.dcFor = String(ids); V.dcSts = [...new Set(who(rows))];
-  }
+    V.dcFor = String(ids); V.dcSts = []; faces(rows); render();
+  })().catch(console.error);
   const read = async () => {
-    const rows = await backend.list("posts", [["room_id", "in", ids], ...inRange("at")]);
-    await needClips(rows.map((p) => p.clip_id).filter(Boolean));
+    const rows = await backend.list("posts", [["room_id", "in", ids], ["at", "gte", lo], ["at", "lt", dayStart(addDays(V.to, 1))]]);
     if (no !== loadNo) return false;
-    V.posts = rows; V.postsFor = key; V.dcSts = [...new Set([...V.dcSts, ...who(rows)])]; store.set("dcs", V.dcSts); render();
+    const show = () => { V.posts = [...V.posts.filter((p) => p.at < lo), ...rows]; V.postsFor = key; render(); };
+    if (rows.some((p) => p.clip_id && !S.clips.has(p.clip_id))) { show(); await needClips(rows.map((p) => p.clip_id).filter(Boolean)); if (no !== loadNo) return false; } // linkler klipleri beklemez
+    faces(rows); show();
     return true;
   };
   if (!(await read())) return;
-  for (let more = true; more;) {
-    const r = await backend.discord("sync", { first: V.from, last: V.to });
+  for (;;) {
+    let r; while (!(r = await Promise.race([going, wait(2500)]))) if (!(await read())) return; // uzun sürerse kaydedilenler arada gösterilir
     if (no !== loadNo) return;
-    V.errors.dc = r.errors; more = r.more;
-    if (!(await read())) return;
+    if (r.lost) { if (++bad > 2) throw r.lost; } else { V.errors.dc = r.errors; if (!(await read())) return; if (!r.more && (!r.late || quiet || ++bad > 2)) return; }
+    if (r.lost || !r.more) await wait(3000);
+    if (no !== loadNo) return;
+    going = sync();
   }
 }
 // Kaynak seçilmediyse hepsi; seçildiyse yalnızca seçilenler (Kick klipleri ve odalar birlikte de seçilebilir).
@@ -150,11 +154,11 @@ const clipRoom = (c) => { const p = route().page === "klipler" ? clipPosts().get
 const clipPosts = () => new Map(roomPosts().filter((p) => p.kind === "clip" && S.clips.has(p.clip_id)).sort((a, b) => b.at - a.at).map((p) => [p.clip_id, p]));
 const baseClips = () => [...new Map([...(noKick() ? [] : V.rows), ...[...clipPosts().keys()].map((id) => S.clips.get(id))].filter((c) => !S.hidden.has(c.id)).map((c) => [c.id, c])).values()];
 const watching = () => !document.hidden && S.ready && route().page === "klipler" && V.to >= today() && !V.busy;
-// Sayfa açıkken yeni klipler sessizce gelir: Discord dakikada bir, Kick iki dakikada bir.
+// Sayfa açıkken yeni klipler sessizce gelir: Discord yarım dakikada bir, Kick iki dakikada bir.
 const quietly = (load) => { let on = false; return async () => { if (on || !watching()) { if (!document.hidden) render(); return; } on = true; try { await load(loadNo, true); } catch { /* sıradaki turda yeniden denenir */ } finally { on = false; render(); } }; };
 const freshKick = quietly(loadKick), freshPosts = quietly(loadPosts);
 setInterval(freshKick, 120000);
-setInterval(freshPosts, 60000);
+setInterval(freshPosts, 30000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { freshKick(); freshPosts(); } }); // telefon uykudan dönünce hemen
 
 // Aramada büyük küçük harf, Türkçe harf ve tire farkı olmasın: "haftalik en iyi" = "haftalık-en-iyi"
@@ -234,7 +238,7 @@ function drawClips() {
     ...(noRooms() ? [] : Object.entries(V.errors.dc || {}).filter(([id]) => S.rooms.has(id) && (!V.rooms.size || V.rooms.has(id))).map(([id, e]) => ["#" + roomLabel(S.rooms.get(id).name), e]))];
   // Süresi ve yayıncısı bilinmeyen videolar, bunlara göre süzülürken gösterilmez.
   const extra = V.sts.size || role || V.cats.size || V.min || V.len ? [] : search(roomPosts().filter((p) => p.kind !== "clip" && !S.hidden.has(p.id)), (p) => `${p.title} ${p.author}`, (p) => [S.rooms.get(p.room_id).name]).sort((a, b) => b.at - a.at);
-  part("status", !any ? "" : `${V.busy ? `<i class="busy"></i> Yeni klipler toplanıyor` : `<span class="num">${rows.length} klip${extra.length ? `, ${extra.length} diğer video` : ""}</span>`}<span style="flex:1"></span><button data-a="filters" style="min-height:44px;font-weight:800;font-size:15px;color:var(--main)">${SORTS.find((s) => s[0] === V.sort)[1]}${af ? `, ${af} filtre` : ""}</button>`
+  part("status", !any ? "" : `${V.busy && !V.calm ? `<i class="busy"></i> Yeni klipler toplanıyor` : `<span class="num">${rows.length} klip${extra.length ? `, ${extra.length} diğer video` : ""}</span>`}<span style="flex:1"></span><button data-a="filters" style="min-height:44px;font-weight:800;font-size:15px;color:var(--main)">${SORTS.find((s) => s[0] === V.sort)[1]}${af ? `, ${af} filtre` : ""}</button>`
     + (late.length || (V.errors.stuck && !noKick()) ? `<p class="small dim" style="width:100%">${V.errors.stuck ? "Kick şu an yanıt vermiyor." : esc(late.slice(0, 3).join(", ") + (late.length > 3 ? ` ve ${late.length - 3} yayıncı` : "")) + " için Kick'ten yanıt gelmedi."} Eldeki klipler burada, yenileri kendiliğinden yeniden denenecek.</p>` : "")
     + (errs.length ? `<p class="note warn" style="width:100%">${esc(errs.map((e) => e[0]).join(", "))}: ${esc(errs[0][1])}</p>` : ""));
   const m30 = addDays(t, -29), back = `<button class="btn" data-a="range" data-from="${addDays(V.from, -1)}" data-to="${addDays(V.from, -1)}">Bir önceki güne bak</button>`;
