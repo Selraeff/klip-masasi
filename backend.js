@@ -36,13 +36,13 @@ async function localBackend() {
   };
   const db = (table, op, rest = {}) => post("db", { table, op, ...rest });
   const enter = async (name, args) => { const r = await post("rpc", { name, args }); token = r.token; localStorage.setItem(slot, token); return "active"; };
-  const kick = makeKick((url) => post("kick", { url }), {
+  const fresh = () => makeKick((url) => post("kick", { url }), {
     fetches: (sids, a, b) => db("fetches", "list", { where: [["streamer_id", "in", sids], ["day", "gte", a], ["day", "lte", b]] }),
     busy: async (sids, since) => [...new Set((await db("clips", "list", { where: [["streamer_id", "in", sids], ["created", "gte", since]] })).map((c) => c.streamer_id))],
     nameless: async (ids, before) => (await db("streamers", "list")).filter((s) => s.active && !s.rp_lock && (s.rp_at || 0) < before && (!ids.length || ids.includes(s.id))).sort((a, b) => (a.rp_at || 0) - (b.rp_at || 0)).slice(0, 8),
     saveName: async (id, patch) => { if (!(await db("streamers", "list", { where: [["id", "eq", id]] }))[0]?.rp_lock) await db("streamers", "update", { id, patch }); },
     saveClips: (rows) => db("clips", "upsert", { rows }), saveFetches: (rows) => db("fetches", "upsert", { rows }), saveStreamer: (row) => db("streamers", "ignore", { rows: [row] }),
-  });
+  }), kick = fresh();
   const discord = makeDiscord((path) => post("discord", { path }), {
     conf: async () => (await db("discord_auth", "list"))[0], saveConf: async (patch) => db("discord_auth", "upsert", { rows: [{ token: null, guild_id: null, ...(await db("discord_auth", "list"))[0], ...patch, id: "1" }] }),
     rooms: () => db("rooms", "list"), addRoom: (row) => db("rooms", "upsert", { rows: [row] }), dropRoom: (id) => db("rooms", "delete", { id }),
@@ -66,7 +66,7 @@ async function localBackend() {
     ignore: (t, rows) => db(t, "ignore", { rows: [rows].flat() }),
     update: (t, id, patch) => db(t, "update", { id, patch }),
     remove: (t, id) => db(t, "delete", { id }),
-    kick: (action, args) => kick[action](args),
+    kick: (action, args) => (action === "profile" || (action === "sync" && args.streamers.length <= 12) ? fresh() : kick)[action](args), // supabase/index.ts ile aynı
     discord: (action, args = {}) => discord[action](args),
     async live(onChange, onReset, presence) {
       onPresence = presence;
