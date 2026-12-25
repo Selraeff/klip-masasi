@@ -460,12 +460,17 @@ export function confirmSheet(title, text, yes, fn) {
 }
 
 function filters() {
-  // Çok klibi olan başta; seçili olan, o tarihte klibi kalmasa da çıkarılabilsin diye durur.
-  const cats = () => { const n = Object.fromEntries([...V.cats].map((c) => [c, 0])); baseClips().forEach((c) => { if (c.category) n[c.category] = (n[c.category] || 0) + 1; }); return Object.entries(n).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "tr")); };
+  // Çok klibi olan başta. Sıra ve en, pencere açıkken değişmez; seçim yaparken düğmeler yer değiştirmesin.
+  const order = new Map();
+  const cats = () => {
+    const n = Object.fromEntries([...order.keys(), ...V.cats].map((c) => [c, 0])); baseClips().forEach((c) => { if (c.category) n[c.category] = (n[c.category] || 0) + 1; });
+    Object.entries(n).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "tr")).forEach(([c, x]) => order.set(c, Math.max(order.get(c) || 0, String(x).length)));
+    return [...order].map(([c, w]) => [c, n[c], w]);
+  };
   const seg = (k, list, cur) => `<div class="chips flow">${list.map(([v, n]) => `<button class="chip" data-k="${k}" data-v="${v}" aria-pressed="${String(v) === String(cur)}">${n}</button>`).join("")}</div>`;
   const roles = () => { const n = counts(baseClips()); return roleList().map((r) => `<button class="who" data-role="${r.id}" aria-pressed="${V.roles.has(r.id)}"><span class="ring" style="--c:${esc(r.color)}"><span class="duo">${r.streamers.slice(0, 2).map((x) => `<img src="${esc(S.streamers.get(x)?.avatar)}" alt="">`).join("")}</span><span class="n">${r.streamers.reduce((x, y) => x + (n[y] || 0), 0)}</span></span><span class="cut">${esc(r.name)}</span></button>`).join(""); };
   const draw = () => { $("#ff").innerHTML = `${S.roles.size ? `<div><b>Roller</b><div class="whos flow">${roles()}</div></div>` : ""}${S.rooms.size ? `<div><b>Nereden?</b><div style="height:8px"></div><div class="chips flow">${[["", "Hepsi", !V.kick && !V.rooms.size], ["kick", "Kick klipleri", V.kick], ...(S.rooms.size > 1 ? [["*", "Bütün odalar", V.rooms.size === S.rooms.size]] : []), ...roomList().map((r) => [r.id, "#" + roomLabel(r.name), V.rooms.has(r.id)])].map(([id, name, on]) => `<button class="chip" data-room="${id}" aria-pressed="${on}">${esc(name)}</button>`).join("")}</div></div>` : ""}<div><b>Sıralama</b><div style="height:8px"></div>${seg("sort", SORTS, V.sort)}</div><div><b>En az izlenme</b><div style="height:8px"></div>${seg("min", MINS.map((m) => [m, m ? count(m) + "+" : "Hepsi"]), V.min)}</div><div><b>Klip süresi</b><div style="height:8px"></div>${seg("len", LENS, V.len)}</div>
-    <div><b>Kategori</b><div class="chips flow" style="margin-top:8px"><button class="chip" data-cat="" aria-pressed="${!V.cats.size}">Hepsi</button>${cats().map(([c, n]) => `<button class="chip" data-cat="${esc(c)}" aria-pressed="${V.cats.has(c)}" style="max-width:100%"><span class="cut">${esc(c)}</span><span class="n">${n}</span></button>`).join("")}</div></div>
+    <div><b>Kategori</b><div class="chips flow" style="margin-top:8px"><button class="chip" data-cat="" aria-pressed="${!V.cats.size}">Hepsi</button>${cats().map(([c, n, w]) => `<button class="chip" data-cat="${esc(c)}" aria-pressed="${V.cats.has(c)}" style="max-width:100%"><span class="cut">${esc(c)}</span><span class="n num" style="min-width:${w}ch">${n}</span></button>`).join("")}</div></div>
     <div>${[["hideUsed", "Projeye eklenenleri gizle"], ["hideFav", "Favorileri gizle"], ["hideMature", "18+ etiketlileri gizle"]].map(([k, n]) => `<label class="toggle"><span>${n}</span><input type="checkbox" data-t="${k}" ${V[k] ? "checked" : ""}></label>`).join("")}</div>
     <div class="two"><button class="btn" data-clear>Temizle</button><button class="btn main" data-close data-ok>${filtered().length} klibi göster</button></div>`; };
   // Seçimler yalnızca "göster" ile kalır; çarpı, geri tuşu ya da dışarı dokunmak pencere açılmadan önceki haline döndürür.
