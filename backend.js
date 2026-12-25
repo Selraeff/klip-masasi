@@ -4,6 +4,16 @@ import { makeDiscord } from "./discord.js";
 
 const config = (await import("./config.js")).default;
 export const isLocal = config.mode === "yerel";
+// Yanıtsız kalan istek (telefon uyudu, internet değişti) sonsuza kadar beklenmesin; süre dolunca hata sayılır ve yeniden denenir.
+const limitOf = (u) => (/\/rest\/v1\/|\/yerel\/db$/.test(u) ? 20000 : /\/(functions\/v1|yerel)\/(kick|discord)$/.test(u) ? 50000 : 0);
+const steady = async (read) => { for (let i = 0; ; i++) try { return await read(); } catch (e) { if (i > 1) throw e; await new Promise((ok) => setTimeout(ok, 700)); } }; // yalnızca okumalar tekrarlanır
+async function patient(input, init = {}) {
+  const ms = limitOf(String(input?.url || input)); if (!ms) return fetch(input, init);
+  const c = new AbortController(), t = setTimeout(() => c.abort(new Error("network timeout")), ms), stop = () => c.abort(init.signal.reason);
+  if (init.signal?.aborted) stop(); init.signal?.addEventListener("abort", stop);
+  try { const r = await fetch(input, { ...init, signal: c.signal }), body = [204, 205, 304].includes(r.status) ? null : await r.arrayBuffer(); return new Response(body, { status: r.status, statusText: r.statusText, headers: r.headers }); }
+  finally { clearTimeout(t); init.signal?.removeEventListener("abort", stop); }
+}
 export const TABLES = ["people", "settings", "streamers", "roles", "lists", "favs", "projects", "items", "activity", "videos", "renders", "rooms", "hidden"];
 
 export const backend = isLocal ? await localBackend() : await supabaseBackend();
@@ -15,7 +25,7 @@ async function localBackend() {
   let token = localStorage.getItem(slot) || "", project = null, onPresence = () => {}, wake = null;
   const post = async (path, body, signal) => {
     let r;
-    try { r = await fetch("/yerel/" + path, { method: "POST", headers: { "Content-Type": "application/json", "X-Token": token }, body: JSON.stringify(body), signal }); }
+    try { r = await patient("/yerel/" + path, { method: "POST", headers: { "Content-Type": "application/json", "X-Token": token }, body: JSON.stringify(body), signal }); }
     catch (e) { if (e.name === "AbortError") throw e; throw new Error("Bağlantı koptu. Yeniden bağlanılıyor."); }
     const j = await r.json();
     if (!r.ok) throw new Error(j.error);
@@ -26,6 +36,8 @@ async function localBackend() {
   const kick = makeKick((url) => post("kick", { url }), {
     fetches: (sids, a, b) => db("fetches", "list", { where: [["streamer_id", "in", sids], ["day", "gte", a], ["day", "lte", b]] }),
     busy: async (sids, since) => [...new Set((await db("clips", "list", { where: [["streamer_id", "in", sids], ["created", "gte", since]] })).map((c) => c.streamer_id))],
+    nameless: async (ids, before) => (await db("streamers", "list")).filter((s) => s.active && !s.rp_lock && (s.rp_at || 0) < before && (!ids.length || ids.includes(s.id))).sort((a, b) => (a.rp_at || 0) - (b.rp_at || 0)).slice(0, 8),
+    saveName: async (id, patch) => { if (!(await db("streamers", "list", { where: [["id", "eq", id]] }))[0]?.rp_lock) await db("streamers", "update", { id, patch }); },
     saveClips: (rows) => db("clips", "upsert", { rows }), saveFetches: (rows) => db("fetches", "upsert", { rows }), saveStreamer: (row) => db("streamers", "ignore", { rows: [row] }),
   });
   const discord = makeDiscord((path) => post("discord", { path }), {
@@ -45,7 +57,7 @@ async function localBackend() {
     driveFiles: location.origin + "/yerel/drive/files/",
     drive: (action, args = {}) => post("drive", { action, args }),
     dropProject: (id) => post("rpc", { name: "drop_project", args: { id } }),
-    list: (t, where = []) => db(t, "list", { where }),
+    list: (t, where = []) => steady(() => db(t, "list", { where })),
     insert: (t, rows) => db(t, "insert", { rows: [rows].flat() }),
     upsert: (t, rows) => db(t, "upsert", { rows: [rows].flat() }),
     ignore: (t, rows) => db(t, "ignore", { rows: [rows].flat() }),
@@ -76,7 +88,7 @@ async function localBackend() {
 async function supabaseBackend() {
   if (!config.url || !config.key) throw new Error("KM:Kurulum bitmemiş: config.js dosyasına Supabase adresi ve anahtarı yazılmalı.");
   const { createClient } = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/+esm");
-  const sb = createClient(config.url, config.key);
+  const sb = createClient(config.url, config.key, { global: { fetch: patient } });
   const fix = (e) => new Error(e?.message?.includes("KM:") ? e.message.split("KM:")[1] : /fetch|network/i.test(e?.message || "") ? "Bağlantı koptu. İnternetini kontrol et." : "İşlem kaydedilemedi: " + (e?.message || "bilinmeyen hata"));
   const ok = ({ data, error }) => { if (error) throw fix(error); return data; };
   const ensure = async () => { if (!(await sb.auth.getSession()).data.session) ok(await sb.auth.signInAnonymously()); };
@@ -107,11 +119,11 @@ async function supabaseBackend() {
     drive: (action, args) => call("drive", action, args, "Drive bağlantısına ulaşılamadı. İnternetini kontrol et."),
     async dropProject(id) { ok(await sb.rpc("drop_project", { p_id: id })); },
     async list(t, where = []) {
-      const part = async (at) => { // Supabase tek seferde en çok 1000 satır verir
+      const part = (at) => steady(async () => { // Supabase tek seferde en çok 1000 satır verir
         let q = sb.from(t).select("*");
         for (const [c, op, v] of where) q = q[op](c, v);
         return ok(await q.order("id").range(at, at + 999));
-      };
+      });
       const all = await part(0);
       for (let at = 1000; all.length === at; at += 4000) all.push(...(await Promise.all([0, 1000, 2000, 3000].map((n) => part(at + n)))).flat());
       return all;

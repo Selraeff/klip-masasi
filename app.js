@@ -30,6 +30,7 @@ function frame(key, html) {
   scrollTo(0, 0);
   return true;
 }
+let stq = ""; // Yayıncılar sayfasındaki arama
 const TABS = [["klipler", "clip", "Klipler"], ["favoriler", "heart", "Favoriler"], ["projeler", "film", "Projeler"], ["yayincilar", "user", "Yayıncılar"], ["ekip", "team", "Ekip"]];
 const PARENT = { liste: "favoriler", kisi: "favoriler", proje: "projeler" };
 
@@ -44,7 +45,7 @@ const views = {
   kisi: { html: () => `<div id="list"></div>`, draw: (id) => drawFavs("p:" + id) },
   projeler: { html: () => `<header class="hero title"><div><h1>Projeler</h1></div><button class="btn" data-a="createProject">${icon("plus")} Proje oluştur</button>${mascot()}</header><div class="in" id="projs"></div>`, draw: drawProjects },
   proje: editor.view,
-  yayincilar: { html: () => `<header class="hero title"><div><h1>Yayıncılar</h1></div><button class="btn" data-a="findStreamer">${icon("plus")} Yayıncı ekle</button>${mascot()}</header><div class="in stack"><div id="roles"></div><div id="sts"></div></div>`, draw: drawStreamers },
+  yayincilar: { html: () => `<header class="hero title"><div><h1>Yayıncılar</h1></div><button class="btn" data-a="findStreamer">${icon("plus")} Yayıncı ekle</button>${mascot()}</header><div class="in stack"><div class="searchbar" id="sfind" style="margin-top:4px"><input type="search" id="sq" placeholder="Takip ettiklerinde ara" aria-label="Yayıncı ara" autocomplete="off" value="${esc(stq)}"><span id="sqb"></span></div><div id="roles"></div><div id="sts"></div></div>`, draw: drawStreamers },
   ekip: { html: () => `<header class="hero title"><div><h1>Ekip</h1></div>${mascot()}</header><div class="in stack" id="team"></div>`, draw: drawTeam },
 };
 
@@ -73,7 +74,8 @@ const roomList = () => vals("rooms").sort((a, b) => roomLabel(a.name).localeComp
 // Takip edilenlerin Kick klipleri ile Discord odalarına atılanlar birlikte gelir.
 async function loadClips() {
   const no = ++loadNo, fail = (e) => { if (no === loadNo) oops(e); };
-  V.busy = true; V.calm = false; render();
+  V.busy = Date.now(); V.calm = false; render();
+  setTimeout(() => { if (no === loadNo && V.busy && V.rows.length + V.posts.length) { V.calm = true; render(); } }, 8000); // klipler ekrandayken gerisi sessizce sürer
   await Promise.all([loadKick(no).catch(fail), loadPosts(no).catch(fail)]);
   if (no === loadNo) { V.busy = false; render(); }
 }
@@ -153,13 +155,20 @@ const clipRoom = (c) => { const p = route().page === "klipler" ? clipPosts().get
 // Aynı klip birkaç kez atıldıysa ilk atan görünür.
 const clipPosts = () => new Map(roomPosts().filter((p) => p.kind === "clip" && S.clips.has(p.clip_id)).sort((a, b) => b.at - a.at).map((p) => [p.clip_id, p]));
 const baseClips = () => [...new Map([...(noKick() ? [] : V.rows), ...[...clipPosts().keys()].map((id) => S.clips.get(id))].filter((c) => !S.hidden.has(c.id)).map((c) => [c.id, c])).values()];
-const watching = () => !document.hidden && S.ready && route().page === "klipler" && V.to >= today() && !V.busy;
+const watching = () => !document.hidden && S.ready && route().page === "klipler" && V.to >= today() && (!V.busy || Date.now() - V.busy > 90000);
 // Sayfa açıkken yeni klipler sessizce gelir: Discord yarım dakikada bir, Kick iki dakikada bir.
 const quietly = (load) => { let on = false; return async () => { if (on || !watching()) { if (!document.hidden) render(); return; } on = true; try { await load(loadNo, true); } catch { /* sıradaki turda yeniden denenir */ } finally { on = false; render(); } }; };
 const freshKick = quietly(loadKick), freshPosts = quietly(loadPosts);
 setInterval(freshKick, 120000);
 setInterval(freshPosts, 30000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { freshKick(); freshPosts(); } }); // telefon uykudan dönünce hemen
+// Karakter adları arkada, Kick'i yormadan sekizer sekizer aranır; hepsine bakılınca saatte bir yoklanır.
+let namesAt = Date.now() + 15000;
+setInterval(async () => {
+  if (document.hidden || !S.ready || V.busy || Date.now() < namesAt) return;
+  namesAt = Date.now() + 3600000;
+  try { if ((await backend.kick("characters", {})).more) namesAt = Date.now() + 25000; } catch { /* sonra yeniden denenir */ }
+}, 5000);
+document.addEventListener("visibilitychange", () => { if (document.hidden) return; if (V.busy && Date.now() - V.busy > 15000 && route().page === "klipler") loadClips(); else { freshKick(); freshPosts(); } }); // telefon uykudan dönünce hemen; yarım kalan yükleme baştan başlar
 
 // Aramada büyük küçük harf, Türkçe harf ve tire farkı olmasın: "haftalik en iyi" = "haftalık-en-iyi"
 const plain = (s) => String(s || "").toLocaleLowerCase("tr").normalize("NFKD").replace(/\p{M}/gu, "").replace(/ı/g, "i").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -181,7 +190,7 @@ function filtered() {
   for (const p of roomPosts()) if (p.clip_id) inRooms.set(p.clip_id, [...(inRooms.get(p.clip_id) || []), S.rooms.get(p.room_id).name]);
   const rows = search(baseClips().filter((c) => (V.sts.size ? V.sts.has(c.streamer_id) : !role || role.has(c.streamer_id))
     && c.views >= V.min && c.duration >= a && c.duration < b && (!V.cats.size || V.cats.has(c.category)) && !(V.hideMature && c.mature) && !(used?.has(c.id)) && !(V.hideFav && clipFavs(c.id).length)),
-  (c) => `${c.title} ${streamerName(c)} ${c.category} ${c.creator} ${posted.get(c.id)?.author || ""}`, (c) => [...(inRooms.get(c.id) || []), ...(c.source ? [c.source.slice(1)] : [])]);
+  (c) => `${c.title} ${streamerName(c)} ${streamer(c)?.rp || ""} ${c.category} ${c.creator} ${posted.get(c.id)?.author || ""}`, (c) => [...(inRooms.get(c.id) || []), ...(c.source ? [c.source.slice(1)] : [])]);
   const by = { views: (x, y) => y.views - x.views, new: (x, y) => at(y) - at(x), old: (x, y) => at(x) - at(y), long: (x, y) => y.duration - x.duration, short: (x, y) => x.duration - y.duration }[V.sort];
   return rows.sort((x, y) => by(x, y) || y.created - x.created);
 }
@@ -238,7 +247,7 @@ function drawClips() {
     ...(noRooms() ? [] : Object.entries(V.errors.dc || {}).filter(([id]) => S.rooms.has(id) && (!V.rooms.size || V.rooms.has(id))).map(([id, e]) => ["#" + roomLabel(S.rooms.get(id).name), e]))];
   // Süresi ve yayıncısı bilinmeyen videolar, bunlara göre süzülürken gösterilmez.
   const extra = V.sts.size || role || V.cats.size || V.min || V.len ? [] : search(roomPosts().filter((p) => p.kind !== "clip" && !S.hidden.has(p.id)), (p) => `${p.title} ${p.author}`, (p) => [S.rooms.get(p.room_id).name]).sort((a, b) => b.at - a.at);
-  part("status", !any ? "" : `${V.busy && !V.calm ? `<i class="busy"></i> Yeni klipler toplanıyor` : `<span class="num">${rows.length} klip${extra.length ? `, ${extra.length} diğer video` : ""}</span>`}<span style="flex:1"></span><button data-a="filters" style="min-height:44px;font-weight:800;font-size:15px;color:var(--main)">${SORTS.find((s) => s[0] === V.sort)[1]}${af ? `, ${af} filtre` : ""}</button>`
+  part("status", !any ? "" : `${V.busy && !V.calm ? `<i class="busy"></i> ` : ""}${V.busy && !rows.length && !extra.length ? "Yeni klipler toplanıyor" : `<span class="num">${rows.length} klip${extra.length ? `, ${extra.length} diğer video` : ""}</span>`}<span style="flex:1"></span><button data-a="filters" style="min-height:44px;font-weight:800;font-size:15px;color:var(--main)">${SORTS.find((s) => s[0] === V.sort)[1]}${af ? `, ${af} filtre` : ""}</button>`
     + (late.length || (V.errors.stuck && !noKick()) ? `<p class="small dim" style="width:100%">${V.errors.stuck ? "Kick şu an yanıt vermiyor." : esc(late.slice(0, 3).join(", ") + (late.length > 3 ? ` ve ${late.length - 3} yayıncı` : "")) + " için Kick'ten yanıt gelmedi."} Eldeki klipler burada, yenileri kendiliğinden yeniden denenecek.</p>` : "")
     + (errs.length ? `<p class="note warn" style="width:100%">${esc(errs.map((e) => e[0]).join(", "))}: ${esc(errs[0][1])}</p>` : ""));
   const m30 = addDays(t, -29), back = `<button class="btn" data-a="range" data-from="${addDays(V.from, -1)}" data-to="${addDays(V.from, -1)}">Bir önceki güne bak</button>`;
@@ -330,10 +339,50 @@ function drawProjects() {
 }
 
 // ---- yayıncılar ve roller ----
+const stFound = (list) => { const q = plain(stq).split(" "); return list.filter((s) => { const t = plain([s.name, s.slug, s.rp || "", ...roleList().filter((r) => r.streamers.includes(s.id)).map((r) => r.name)].join(" ")); return q.every((w) => t.includes(w)); }); };
 function drawStreamers() {
-  const sts = activeStreamers(), roles = roleList();
-  part("roles", sts.length ? `<div class="dayhead" style="margin-top:4px"><h2>Roller</h2><button class="btn main" data-a="editRole">${icon("plus")} Rol aç</button></div>${roles.length ? `<div class="cards">${roles.map((r) => { const on = r.streamers.map((i) => S.streamers.get(i)).filter((s) => s?.active); return `<button class="box rolecard" style="--c:${esc(r.color)}" data-a="editRole" data-id="${r.id}"><h3 class="cut">${esc(r.name)}</h3><p class="small dim">${on.length} yayıncı</p><span class="faces">${on.slice(0, 5).map((s) => `<img class="ava" src="${esc(s.avatar)}" alt="">`).join("")}</span></button>`; }).join("")}</div>` : `<p class="dim">Yayıncıları grupla. Örneğin “İllegal” rolünü seçince yalnızca o yayıncıların klipleri gelir.</p>`}` : "");
-  part("sts", sts.length ? `<div class="dayhead"><h2>Takip edilenler</h2><span class="dim">${sts.length}</span></div><div class="stack" style="gap:8px">${sts.map((s) => `<div class="pick"><img class="ava l" src="${esc(s.avatar)}" alt=""><div style="flex:1;min-width:0"><b class="cut" style="display:block">${esc(s.name)}</b><button class="rolesof" data-a="giveRoles" data-id="${s.id}" aria-label="${esc(s.name)} rollerini seç">${roles.filter((r) => r.streamers.includes(s.id)).map((r) => `<span style="--c:${esc(r.color)}">${esc(r.name)}</span>`).join("")}<span class="more">${icon("plus")} Rol</span></button></div><button class="ico" data-a="dropStreamer" data-id="${s.id}" aria-label="${esc(s.name)} takibini bırak">${icon("trash")}</button></div>`).join("")}</div>` : `<div class="empty"><b>Kimse eklenmedi</b><p>Kick kullanıcı adıyla ara ya da kanal bağlantısını yapıştır.</p></div>`);
+  const all = activeStreamers(), roles = roleList(), q = stq.trim(), sts = q ? stFound(all) : all;
+  $("#sfind").hidden = !all.length;
+  part("sqb", `<button class="ico" data-a="stFind" aria-label="${q ? "Aramayı temizle" : "Ara"}">${icon(q ? "x" : "search")}</button>`);
+  part("roles", sts.length && !q ? `<div class="dayhead" style="margin-top:4px"><h2>Roller</h2><button class="btn main" data-a="editRole">${icon("plus")} Rol aç</button></div>${roles.length ? `<div class="cards">${roles.map((r) => { const on = r.streamers.map((i) => S.streamers.get(i)).filter((s) => s?.active); return `<button class="box rolecard" style="--c:${esc(r.color)}" data-a="editRole" data-id="${r.id}"><h3 class="cut">${esc(r.name)}</h3><p class="small dim">${on.length} yayıncı</p><span class="faces">${on.slice(0, 5).map((s) => `<img class="ava" src="${esc(s.avatar)}" alt="">`).join("")}</span></button>`; }).join("")}</div>` : `<p class="dim">Yayıncıları grupla. Örneğin “İllegal” rolünü seçince yalnızca o yayıncıların klipleri gelir.</p>`}` : "");
+  part("sts", sts.length ? `<div class="dayhead"><h2>${q ? "Bulunanlar" : "Takip edilenler"}</h2><span class="dim">${sts.length}</span></div><div class="stack" style="gap:8px">${sts.map((s) => `<div class="pick" data-a="profile" data-id="${s.id}"><img class="ava l" src="${esc(s.avatar)}" alt=""><div style="flex:1;min-width:0"><button class="nm cut" data-a="profile" data-id="${s.id}" aria-label="${esc(s.name)} profili">${esc(s.name)}</button>${s.rp ? `<span class="small dim cut" style="display:block">${esc(s.rp)}</span>` : ""}<button class="rolesof" data-a="giveRoles" data-id="${s.id}" aria-label="${esc(s.name)} rollerini seç">${roles.filter((r) => r.streamers.includes(s.id)).map((r) => `<span style="--c:${esc(r.color)}">${esc(r.name)}</span>`).join("")}<span class="more">${icon("plus")} Rol</span></button></div><button class="ico" data-a="dropStreamer" data-id="${s.id}" aria-label="${esc(s.name)} takibini bırak">${icon("trash")}</button></div>`).join("")}</div>` : q ? `<div class="empty"><b>“${esc(q)}” takip ettiklerinde yok</b><button class="btn main" data-a="findStreamer" data-q="${esc(q)}">Kick'te ara</button></div>` : `<div class="empty"><b>Kimse eklenmedi</b><p>Kick kullanıcı adıyla ara ya da kanal bağlantısını yapıştır.</p></div>`);
+}
+
+const SOC = { discord: ["Discord", "#5865f2"], instagram: ["Instagram", "#d62f7f"], youtube: ["YouTube", "#e02f2f", "yt"], twitter: ["X (Twitter)", "#111"], tiktok: ["TikTok", "#111"], facebook: ["Facebook", "#1877f2"], twitch: ["Twitch", "#9146ff", "link"], telegram: ["Telegram", "#2496d3", "link"], whatsapp: ["WhatsApp", "#1c9d50", "link"], steam: ["Steam", "#2a475e", "link"], spotify: ["Spotify", "#168a41", "link"] };
+const linked = (t) => String(t).split(/(https?:\/\/[^\s<>"')\]]+)/).map((x, i) => (i % 2 ? `<a class="lnk" href="${esc(x)}" target="_blank" rel="noopener noreferrer">${esc(x.replace(/^https?:\/\/(www\.)?/, ""))}</a>` : esc(x))).join("");
+const profiles = new Map(); // beş dakika hatırlanır, Kick'e boşuna sorulmaz
+async function profile(id) {
+  const s = S.streamers.get(id); if (!s) return;
+  sheet(s.name, `<div class="stack prof"><div id="pt" class="stack"></div><div id="prp"></div><div id="pf" class="stack"></div></div>`, unlive);
+  const box = $("#pf"), old = profiles.get(id);
+  live(() => {
+    const el = $("#prp"), x = S.streamers.get(id); if (!el || !x || el.querySelector("form")) return;
+    const html = `<h3>RP karakteri</h3><div class="pick" style="background:var(--card);padding-left:20px"><span style="flex:1;min-width:0"><b class="cut" style="display:block">${x.rp ? esc(x.rp) : "Bilinmiyor"}</b><span class="small dim">${x.rp_lock ? (x.rp ? "Elle yazıldı, sistem değiştirmez" : "Elle boş bırakıldı, sistem doldurmaz") : x.rp ? "Yayın başlığından bulundu" : "Yayın başlığında bulunursa kendiliğinden yazılır"}</span></span><button class="ico" data-edit aria-label="Karakter adını düzelt">${icon("edit")}</button></div>`;
+    if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; }
+  });
+  $("#prp").onclick = (e) => {
+    const el = $("#prp"), x = S.streamers.get(id), done = (p) => { el.innerHTML = ""; el.dataset.h = ""; patch("streamers", id, p); render(); };
+    if (e.target.closest("[data-auto]")) { done({ rp_lock: false, rp_at: 0 }); setTimeout(() => backend.kick("characters", { ids: [id] }).catch(() => {}), 1200); }
+    if (!e.target.closest("[data-edit]")) return;
+    el.innerHTML = `<h3>RP karakteri</h3><form class="stack" style="gap:8px"><div class="row"><input type="text" name="n" maxlength="60" autocomplete="off" aria-label="Karakter adı" placeholder="Karakter adı" value="${esc(x.rp || "")}"><button class="btn main">Kaydet</button></div>${x.rp_lock ? `<button type="button" class="btn wide" data-auto>Sistem başlıktan bulsun</button>` : `<p class="small dim">Kaydedince bu ad kilitlenir, sistem değiştirmez.</p>`}</form>`;
+    el.querySelector("form").onsubmit = (ev) => { ev.preventDefault(); done({ rp: ev.target.n.value.trim() || null, rp_lock: true }); toast("Karakter adı kaydedildi"); };
+    el.querySelector("input").focus();
+  };
+  if (!s.rp && !s.rp_lock) backend.kick("characters", { ids: [id] }).catch(() => {}); // sonuç canlı gelir
+  const draw = (p, bad) => {
+    const about = p && (p.bio || p.accounts.length || p.panels.length);
+    $("#pt").innerHTML = `<div><div class="ban" ${p?.banner ? `style="background-image:url('${esc(encodeURI(p.banner))}')"` : ""}></div><div class="top"><img class="ava" src="${esc(p?.avatar || s.avatar)}" alt=""><p class="grow small">${p ? `<b>${count(p.followers)} takipçi</b>${p.verified ? " · Onaylı" : ""}${p.live ? `<br><span style="color:var(--main);font-weight:800">Şu an yayında</span>${p.live.viewers ? ` · ${count(p.live.viewers)} izleyici` : ""}` : ""}` : ""}</p></div></div>
+      <div class="two"><button class="btn main" data-a="clipsOf" data-id="${id}">${icon("clip")} Klipleri</button><a class="btn" href="https://kick.com/${esc(s.slug)}" target="_blank" rel="noopener noreferrer">${icon("link")} Kick'te aç</a></div>`;
+    box.innerHTML = `${bad ? `<p class="note warn">${esc(bad)}</p><button class="btn wide" data-a="profile" data-id="${id}">Yeniden dene</button>` : !p ? `<p class="dim"><i class="busy"></i> Profil geliyor</p>` : ""}
+      ${p?.bio ? `<div><h3>Hakkında</h3><p class="about">${linked(p.bio)}</p></div>` : ""}
+      ${p?.accounts.length ? `<div><h3>Hesapları</h3><div class="stack" style="gap:8px">${p.accounts.map((a) => { const [n, c, ic] = SOC[a.k], sub = [a.text, a.members ? count(a.members) + " üye" : ""].filter(Boolean).join(" · "), t = `<span class="soc" style="--c:${c}">${icon(ic || a.k)}</span><span style="flex:1;min-width:0"><b class="cut" style="display:block">${n}${a.members ? " sunucusu" : ""}</b>${sub ? `<span class="small dim cut" style="display:block">${esc(sub)}</span>` : ""}</span>`; return a.url ? `<a class="pick" href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${t}${icon("right")}</a>` : `<div class="pick">${t}</div>`; }).join("")}</div></div>` : ""}
+      ${p?.panels.length ? `<div><h3>Kanal sayfasından</h3><div class="panes">${p.panels.map((x) => { const img = x.image ? `<img src="${esc(x.image)}" alt="${esc(x.title)}" loading="lazy">` : ""; return `<div class="pane">${img && x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(x.title || x.link)}">${img}</a>` : img}${x.title || x.text || (x.link && !img) ? `<div>${x.title ? `<b>${esc(x.title)}</b>` : ""}${x.text ? `<p class="small about">${linked(x.text)}</p>` : ""}${x.link && !img ? `<p class="small">${linked(x.link)}</p>` : ""}</div>` : ""}</div>`; }).join("")}</div></div>` : ""}
+      ${p && !about ? `<p class="dim">Kick profiline yazı veya hesap eklememiş.</p>` : ""}`;
+  };
+  if (old && Date.now() - old.at < 300000) return draw(old.p);
+  draw(null);
+  try { const p = await backend.kick("profile", { slug: s.slug }); profiles.set(id, { at: Date.now(), p }); if (box.isConnected) draw(p); }
+  catch (e) { if (box.isConnected) draw(null, e.message); }
 }
 
 // ---- ekip ----
@@ -358,7 +407,7 @@ function watch() {
   if (!c) return closeSheet();
   markSeen(c.id);
   sheet(c.title, `<div class="vbox"><video class="watch" poster="${esc(c.thumb)}" controls autoplay playsinline></video></div><p class="note warn hide" id="noplay">Bu tarayıcı Kick kliplerini oynatamıyor. Güncel Chrome veya Safari kullan.</p>
-    <div class="row"><img class="ava" src="${esc(streamer(c)?.avatar)}" alt=""><p class="grow small"><b>${esc(streamerName(c))}</b><br><span class="dim">${dayName(dayOf(c.created))} ${clock(c.created)} · ${count(c.views)} izlenme${c.category ? " · " + esc(c.category) : ""}${c.creator ? " · klipleyen " + esc(c.creator) : ""}${c.source ? " · Discord #" + esc(roomLabel(c.source)) : ""}</span></p><a class="ico" href="https://kick.com/${esc(streamer(c)?.slug)}/clips/${c.id}" target="_blank" rel="noopener" aria-label="Kick'te aç">${icon("link")}</a></div>
+    <div class="row"><img class="ava" src="${esc(streamer(c)?.avatar)}" alt=""><p class="grow small"><b>${esc(streamerName(c))}</b>${streamer(c)?.rp ? ` · ${esc(streamer(c).rp)}` : ""}<br><span class="dim">${dayName(dayOf(c.created))} ${clock(c.created)} · ${count(c.views)} izlenme${c.category ? " · " + esc(c.category) : ""}${c.creator ? " · klipleyen " + esc(c.creator) : ""}${c.source ? " · Discord #" + esc(roomLabel(c.source)) : ""}</span></p><a class="ico" href="https://kick.com/${esc(streamer(c)?.slug)}/clips/${c.id}" target="_blank" rel="noopener" aria-label="Kick'te aç">${icon("link")}</a></div>
     <div id="wact"></div><div class="two"><button class="btn" data-a="step" data-n="-1" ${W.i ? "" : "disabled"}>${icon("left")} Önceki</button><button class="btn" data-a="step" data-n="1" ${W.i < W.ids.length - 1 ? "" : "disabled"}>Sonraki ${icon("right")}</button></div>`,
     unlive);
   live(() => { const el = $("#wact"); if (!el) return; const html = `<div class="row">${heart(c)}<button class="btn main" style="flex:1" data-a="toProject" data-id="${c.id}">${icon(inTarget(c.id) ? "check" : "plus")} ${inTarget(c.id) ? "Projede" : target() ? esc(target().name) + " projesine ekle" : "Projeye ekle"}</button></div>`; if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; } });
@@ -391,7 +440,7 @@ function pickProject(clipIds = []) {
 }
 
 let searchNo = 0;
-function findStreamer() {
+function findStreamer({ q: ready = "" } = {}) {
   sheet("Yayıncı ekle", `<form id="fs" class="row"><input type="search" name="q" placeholder="Kick kullanıcı adı veya bağlantı" aria-label="Yayıncı ara" autocomplete="off" autocapitalize="none"><button class="btn main">Ara</button></form><div id="fr" class="stack" style="gap:8px"></div>`);
   const box = $("#fr"), input = $("#fs").q; let t, found = [];
   const show = () => { box.innerHTML = found.map((s) => { const on = S.streamers.get(s.id)?.active; return `<button class="pick" data-id="${s.id}" aria-pressed="${!!on}"><img class="ava l" src="${esc(s.avatar)}" alt=""><span style="flex:1;min-width:0"><b class="cut" style="display:block">${esc(s.name)}</b><span class="small dim">${s.live ? "Şu an yayında · " : ""}${count(s.followers)} takipçi</span></span><span class="mark">${icon("check")}</span></button>`; }).join("") || `<p class="dim">Sonuç yok. Kanal bağlantısını yapıştırmayı dene.</p>`; };
@@ -409,12 +458,19 @@ function findStreamer() {
   box.onclick = async (e) => {
     const b = e.target.closest("[data-id]"), s = b && found.find((x) => x.id === +b.dataset.id);
     if (!s) return;
-    const old = S.streamers.get(s.id);
-    await add("streamers", { id: s.id, slug: s.slug, name: s.name, avatar: s.avatar, active: !old?.active, added: old?.added || Date.now() });
-    show();
-    if (!old?.active) toast(`${s.name} eklendi`);
+    const old = S.streamers.get(s.id), row = { rp: null, rp_lock: false, rp_at: 0, ...old, id: s.id, slug: s.slug, name: s.name, avatar: s.avatar, added: old?.added || Date.now() };
+    if (old?.active) { await add("streamers", { ...row, active: false }); return show(); }
+    // Eklerken karakter adı da sorulur; boş bırakılabilir.
+    box.innerHTML = `<form class="stack"><div class="row"><img class="ava l" src="${esc(s.avatar)}" alt=""><b class="grow cut">${esc(s.name)}</b></div><label class="f">RP karakterinin adı<input type="text" name="n" maxlength="60" autocomplete="off" placeholder="İsteğe bağlı" value="${esc(old?.rp || "")}"></label><div class="two"><button type="button" class="btn" data-back>Vazgeç</button><button class="btn main">Kaydet</button></div></form>`;
+    const f = box.querySelector("form"); f.n.focus(); f.querySelector("[data-back]").onclick = (ev) => { ev.stopPropagation(); show(); };
+    f.onsubmit = async (ev) => {
+      ev.preventDefault(); const rp = f.n.value.trim(); f.querySelector(".main").disabled = true;
+      if (await add("streamers", { ...row, active: true, ...(rp && rp !== old?.rp ? { rp, rp_lock: true } : {}) })) toast(`${s.name} eklendi`);
+      show();
+    };
   };
   input.focus();
+  if (ready) { input.value = ready; go(); }
 }
 
 // Bir yayıncıya istenen kadar rol verilir; her dokunuş hemen kaydedilir.
@@ -540,7 +596,9 @@ const actions = {
     if (list) toast(`${list.name}: ${keep ? KEEPS.find((k) => k[1] === keep)[0].toLowerCase() : "süresiz"}`, "Değiştir", () => favSheet(d.id));
   },
   toProject: async (d) => { const t = target(); if (!t) return pickProject([d.id]); if (inTarget(d.id)) return toast("Bu klip projede var", "Yine ekle", () => addClips(t.id, [d.id])); if (await addClips(t.id, [d.id])) toast(`${t.name} projesine eklendi`); },
-  pickProject: () => pickProject(), findStreamer, editRole: (d) => editRole(d.id, +d.st), giveRoles: (d) => giveRoles(+d.id), editList: (d) => editList(d.id, d.clip),
+  pickProject: () => pickProject(), findStreamer, editRole: (d) => editRole(d.id, +d.st), giveRoles: (d) => giveRoles(+d.id), profile: (d) => profile(+d.id),
+  clipsOf: async (d) => { await closeSheet(); clearFilters(); V.q = ""; V.sts.clear(); V.sts.add(+d.id); V.shown = 48; location.hash = "#/klipler"; },
+  stFind: () => { if (stq) { stq = $("#sq").value = ""; render(); } $("#sq").focus(); }, editList: (d) => editList(d.id, d.clip),
   projectFrom: (d) => pickProject(favShown(d.ctx).filter((c) => !d.day || dayOf(favTime(c, d.ctx)) === d.day).sort((a, b) => a.created - b.created).map((c) => c.id)),
   createProject: () => {
     const favs = [...new Set(vals("favs").filter((f) => (!f.expires || f.expires > Date.now()) && !S.hidden.has(f.clip_id) && dayOf(S.clips.get(f.clip_id)?.created || 0) === today()).map((f) => f.clip_id))];
@@ -557,7 +615,7 @@ document.addEventListener("click", async (e) => {
   if (!el || el.disabled) return;
   try { await actions[el.dataset.a](el.dataset, el, e); } catch (err) { oops(err); }
 });
-document.addEventListener("input", (e) => { if (e.target.id === "q") { V.q = e.target.value; V.shown = 48; render(); } });
+document.addEventListener("input", (e) => { if (e.target.id === "q") { V.q = e.target.value; V.shown = 48; render(); } else if (e.target.id === "sq") { stq = e.target.value; render(); } });
 document.addEventListener("error", (e) => { if (e.target.tagName === "IMG") e.target.style.visibility = "hidden"; }, true);
 addEventListener("hashchange", () => render());
 
