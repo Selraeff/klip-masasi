@@ -1,8 +1,10 @@
 // Uygulamanın bellekteki hali, sunucuyla eşitleme ve ortak işlemler.
 import { backend, TABLES } from "./backend.js";
+import { span } from "./arac.js";
 import { sweep } from "./drive.js";
 import { oops, store, uid } from "./ui.js";
 
+export { span };
 export const S = { me: null, clips: new Map(), presence: {}, ready: false };
 for (const t of TABLES) S[t] = new Map();
 
@@ -39,7 +41,7 @@ export function needClips(ids) {
 export async function loadAll() {
   const all = await Promise.all(TABLES.map((t) => backend.list(t, t === "activity" ? [["at", "gte", Date.now() - 14 * 86400000]] : [])));
   TABLES.forEach((t, i) => (S[t] = new Map(all[i].map((r) => [r.id, r]))));
-  await needClips([...[...S.favs.values(), ...S.items.values(), ...S.ends.values(), ...S.sounds.values()].map((r) => r.clip_id), ...[...S.projects.values()].flatMap(ownEnds)]);
+  await needClips([...[...S.favs.values(), ...S.items.values(), ...S.ends.values(), ...S.sounds.values()].map((r) => r.clip_id), ...[...S.projects.values()].flatMap(ownEnds), ...[...S.packs.values()].flatMap(ownEnds)]);
   S.ready = true;
   render();
 }
@@ -55,7 +57,7 @@ function onChange({ table, type, row }) {
       if (clash) { clearTimeout(h.t); h.t = setTimeout(() => refetch(table, row.id), 1800); } // son sözü sunucu söylesin
     }
     S[table].set(row.id, row);
-    const ids = table === "projects" ? ownEnds(row) : row.clip_id ? [row.clip_id] : [];
+    const ids = table === "projects" || table === "packs" ? ownEnds(row) : row.clip_id ? [row.clip_id] : [];
     if (ids.length) needClips(ids).catch(oops);
   }
   render();
@@ -142,7 +144,6 @@ const endItem = (p, which) => { const c = endClip(p, which); return c && { id: w
 export const withEnds = (pid) => { const p = S.projects.get(pid); return p ? [endItem(p, "intro"), ...projectItems(pid), endItem(p, "outro")].filter(Boolean) : []; };
 /** Sıradaki k. parçaya girerken oynayan geçiş {k, s}: parçanın kendi seçimi, yoksa projenin bütün aralar için seçileni. */
 export function joinOf(p, every, k) { const i = every[k], t = k > 0 && i && ((i.end ? p.trans?.outro : i.trans) ?? p.trans?.all); return t && t.k !== "yok" ? t : null; }
-export const span = (i) => i.end_s - i.start_s;
 /** Videonun üstüne eklenen sesler: at videodaki yeri, start ve end dosyanın çalınan bölümü. Videonun sonunu aşan kısım kesilir; tümü aşıyorsa end, start'a eşit olur. */
 export function mixOf(pid) {
   const p = S.projects.get(pid), every = withEnds(pid), sum = total(every), lead = every[0]?.id === "intro" ? span(every[0]) : 0;
@@ -160,8 +161,10 @@ export function note(pid, text) {
   backend.upsert("activity", { id: uid(), project_id: pid, person_id: S.me, text, at: Date.now() }).catch(() => {});
   patch("projects", pid, { updated: Date.now() });
 }
-export async function newProject(name, clipIds = []) {
+// pack: kütüphaneden seçilen intro ve outro. Kendi introsu varken ortak introya eklenen ses çalmaz.
+export async function newProject(name, clipIds = [], pack = null) {
   const now = Date.now(), p = { id: uid(), name: name.trim().slice(0, 80) || "Yeni proje", owner: S.me, created: now, updated: now, format: "16:9", card: null, fade: false, level: true };
+  if (pack) { const own = ["intro", "outro"].filter((k) => pack[k] && S.clips.has(pack[k])); for (const k of own) p[k] = pack[k]; if (own.length) p.ses = Object.fromEntries(own.map((k) => [k, { off: true }])); }
   if (!(await add("projects", p))) return null;
   setTarget(p.id);
   if (clipIds.length) await addClips(p.id, clipIds);

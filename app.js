@@ -1,6 +1,7 @@
 import { backend, isLocal } from "./backend.js";
 import { addDays, dayOf, dayStart } from "./kick.js";
 import * as editor from "./editor.js";
+import { packPicks, packsSheet } from "./kutuphane.js";
 import { addRoomFav, hide, isRoomList, roomEmoji, roomLabel, roomListId, S, KEEPS, activeStreamers, add, addClips, addFav, clipFavs, connect, del, favChoice, isOn, listFavs, liveFav, meP, needClips, newProject, patch, projectItems, projects, render, setPaint, setTarget, span, streamer, streamerName, target, total, vals, withEnds } from "./state.js";
 import { $, ago, clock, closeSheet, count, dayName, esc, face, icon, left, mascot, mb, oops, sheet, sheetOpen, shortDay, store, time, toast, uid, weekday } from "./ui.js";
 import { attach, detach } from "./player.js";
@@ -43,7 +44,7 @@ const views = {
   favoriler: { html: () => `<header class="hero title"><div><h1>Favoriler</h1></div><button class="btn" data-a="editList">${icon("plus")} Liste aç</button>${mascot()}</header><div class="in" id="lists"></div>`, draw: drawLists },
   liste: { html: () => `<div id="list"></div>`, draw: (id) => drawFavs("l:" + id) },
   kisi: { html: () => `<div id="list"></div>`, draw: (id) => drawFavs("p:" + id) },
-  projeler: { html: () => `<header class="hero title"><div><h1>Projeler</h1></div><button class="btn" data-a="createProject">${icon("plus")} Proje oluştur</button>${mascot()}</header><div class="in" id="projs"></div>`, draw: drawProjects },
+  projeler: { html: () => `<header class="hero title"><div><h1>Projeler</h1></div><button class="ico corner" data-a="packs" aria-label="Proje ayarları">${icon("gear")}</button><button class="btn" data-a="createProject">${icon("plus")} Proje oluştur</button>${mascot()}</header><div class="in" id="projs"></div>`, draw: drawProjects },
   proje: editor.view,
   yayincilar: { html: () => `<header class="hero title"><div><h1>Yayıncılar</h1></div><button class="btn" data-a="findStreamer">${icon("plus")} Yayıncı ekle</button>${mascot()}</header><div class="in stack"><div class="searchbar" id="sfind" style="margin-top:4px"><input type="search" id="sq" placeholder="Takip ettiklerinde ara" aria-label="Yayıncı ara" autocomplete="off" value="${esc(stq)}"><span id="sqb"></span></div><div id="roles"></div><div id="sts"></div></div>`, draw: drawStreamers },
   ekip: { html: () => `<header class="hero title"><div><h1>Ekip</h1></div>${mascot()}</header><div class="in stack" id="team"></div>`, draw: drawTeam },
@@ -668,10 +669,13 @@ const actions = {
   clipsOf: async (d) => { await closeSheet(); clearFilters(); V.q = ""; V.sts.clear(); V.sts.add(+d.id); V.shown = 48; location.hash = "#/klipler"; setTimeout(() => $(`#who [data-st="${d.id}"]`)?.scrollIntoView({ inline: "center", block: "nearest" }), 150); }, // kimin seçili olduğu görünsün
   stFind: () => { if (stq) { stq = $("#sq").value = ""; render(); } $("#sq").focus(); }, editList: (d) => editList(d.id),
   projectFrom: (d) => pickProject(favShown(d.ctx).filter((c) => !d.day || dayOf(favTime(c, d.ctx)) === d.day).sort((a, b) => a.created - b.created).map((c) => c.id)),
-  createProject: () => {
+  packs: () => packsSheet((id) => actions.createProject({ pack: id })),
+  createProject: (d) => {
+    let pack = d?.pack || "";
     const favs = [...new Set(vals("favs").filter((f) => (!f.expires || f.expires > Date.now()) && !S.hidden.has(f.clip_id) && dayOf(S.clips.get(f.clip_id)?.created || 0) === today()).map((f) => f.clip_id))];
-    sheet("Proje oluştur", `<form id="cp" class="stack"><label class="f">Projenin adı<input type="text" name="n" maxlength="80" required value="${esc(dayName(today()) + " klipleri")}"></label>${favs.length ? `<label class="toggle"><span><b>Bugünün favorileriyle başla</b><br><small class="dim">${favs.length} klip eklenir.</small></span><input type="checkbox" name="fv" checked></label>` : ""}<button class="btn main wide">Oluştur</button></form>`);
-    $("#cp").onsubmit = async (e) => { e.preventDefault(); e.submitter.disabled = true; const p = await newProject(e.target.n.value, e.target.fv?.checked ? favs : []); await closeSheet(); if (p) location.hash = "#/proje/" + p.id; };
+    sheet("Proje oluştur", `<form id="cp" class="stack"><label class="f">Projenin adı<input type="text" name="n" maxlength="80" required value="${esc(dayName(today()) + " klipleri")}"></label>${favs.length ? `<label class="toggle"><span><b>Bugünün favorileriyle başla</b><br><small class="dim">${favs.length} klip eklenir.</small></span><input type="checkbox" name="fv" checked></label>` : ""}${S.packs.size ? `<div><p style="font-weight:800;font-size:15px;margin-bottom:8px">Intro ve outro</p><div class="stack" style="gap:8px" id="cpp">${packPicks(pack)}</div></div>` : ""}<button class="btn main wide">Oluştur</button></form>`);
+    if (S.packs.size) $("#cpp").onclick = (e) => { const b = e.target.closest("[data-pack]"); if (b) { pack = b.dataset.pack; $("#cpp").innerHTML = packPicks(pack); } };
+    $("#cp").onsubmit = async (e) => { e.preventDefault(); const b = $("#cp .btn.main"); if (b.disabled) return; b.disabled = true; const p = await newProject(e.target.n.value, e.target.fv?.checked ? favs : [], S.packs.get(pack)); await closeSheet(); if (p) location.hash = "#/proje/" + p.id; };
   },
   dropStreamer: (d) => { const s = S.streamers.get(+d.id); patch("streamers", s.id, { active: false }); V.sts.delete(s.id); toast(`${s.name} takipten çıkarıldı`, "Geri al", () => patch("streamers", s.id, { active: true })); },
   invite: inviteSheet, ytSetup, panelOpen, install: async () => { await installer.prompt(); installer = null; render(); },
