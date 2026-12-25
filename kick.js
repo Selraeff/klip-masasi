@@ -35,8 +35,8 @@ export function cursorTime(cursor) {
 export function slugOf(text) {
   const t = String(text || "").trim().replace(/^@/, "");
   const m = t.match(/kick\.com\/([A-Za-z0-9_-]+)/);
-  const slug = (m ? m[1] : t).toLowerCase().replace(/[_\s]/g, "-");
-  if (!/^[a-z0-9-]{1,60}$/.test(slug)) throw new Fail("Kick kullanıcı adını veya kanal bağlantısını yaz.");
+  const slug = (m ? m[1] : t).toLowerCase().replace(/\s/g, "-"); // alt çizgi adresin parçası: mir_moon ile mir-moon ayrı kanallar
+  if (!/^[a-z0-9_-]{1,60}$/.test(slug)) throw new Fail("Kick kullanıcı adını veya kanal bağlantısını yaz.");
   return slug;
 }
 
@@ -194,7 +194,10 @@ export function makeKick(get, db, most = 3) {
         id: c.id, slug: c.slug, name: c.user?.username || c.slug, avatar: c.user?.profilePic || null, followers: c.followers_count || 0, verified: !!c.verified, live: !!c.isLive }));
     },
     async channel({ slug }) {
-      const d = await ask(`https://kick.com/api/v2/channels/${slugOf(slug)}/info`);
+      slug = slugOf(slug);
+      const at = (x) => ask(`https://kick.com/api/v2/channels/${x}/info`);
+      // Eski kanallarda addaki alt çizgi adreste tire olabiliyor; elle yazılan ad bulunmazsa o da denenir.
+      const d = await at(slug).catch((e) => { if (e.gone && slug.includes("_")) return at(slug.replace(/_/g, "-")); throw e; });
       return { id: d.id, slug: d.slug, name: d.user?.username || d.slug, avatar: d.user?.profile_pic || null };
     },
     /** Kick profili: hakkında yazısı, sosyal hesaplar, kanal sayfasındaki panolar. Yayıncının koymadığı hiç dönmez. */
@@ -230,7 +233,7 @@ export function makeKick(get, db, most = 3) {
     /** Karakter adlarını son yayın başlıklarından bulur. Az az çalışır; more dönerse biraz sonra yeniden çağrılır. Bulunamazsa eldeki ad (ya da boşluk) kalır. */
     async characters({ ids = [] } = {}) {
       const now = Date.now(), few = (Array.isArray(ids) ? ids : []).map(Number).filter(Number.isSafeInteger).slice(0, 8);
-      const rows = await db.nameless(few, now - (few.length ? 3600000 : DAY)), jobs = [...rows]; let limited = false;
+      const rows = await db.nameless(few, now - (few.length ? 600000 : DAY)), jobs = [...rows]; let limited = false;
       await Promise.all(rows.map((r) => db.saveName(r.id, { rp_at: now }))); // başkası aynı anda aynı kişilere bakmasın
       const worker = async () => {
         for (let r; (r = jobs.shift());) {
