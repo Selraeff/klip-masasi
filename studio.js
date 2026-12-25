@@ -129,6 +129,17 @@ async function clipAudio(M, input, base, it, frames, opt) {
   return out;
 }
 
+/** Klibin sesini yazıya dökmek için 16 kHz tek kanal verir; sesi yoksa null. */
+export async function voice(clip, start, end, signal) {
+  const M = await import("mediabunny"), got = await download(clip, start, end, 160, signal), input = new M.Input({ formats: M.ALL_FORMATS, source: new M.BlobSource(got.blob) });
+  try {
+    const track = await input.getPrimaryAudioTrack(); if (!track) return null;
+    const base = got.base ?? (await input.getFirstTimestamp()) - got.at, ctx = new OfflineAudioContext(1, Math.max(1, Math.round((end - start) * 16000)), 16000);
+    for await (const { buffer, timestamp } of new M.AudioBufferSink(track).buffers(base + start, base + end)) { const node = ctx.createBufferSource(), when = timestamp - base - start; node.buffer = buffer; node.connect(ctx.destination); if (when >= 0) node.start(when); else if (-when < buffer.duration) node.start(0, -when); }
+    return (await ctx.startRendering()).getChannelData(0);
+  } finally { input.dispose(); }
+}
+
 // Eklenen sesler: parçanın videodaki yerine denk gelen bölümü sesinin üstüne katar. Dosyalar hep 48 kHz saklanır (media.js).
 async function mixer(M, sounds, signal) {
   const sinks = new Map(), inputs = [];

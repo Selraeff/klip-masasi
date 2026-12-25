@@ -26,8 +26,9 @@ const ENDS = { intro: "Intro", outro: "Outro" };
 const byId = (id) => all().find((i) => i.id === id);
 export const clipOf = (i) => S.clips.get(i?.clip_id);
 // Sunucu alanları kendi sırasıyla saklar; damga da o sırayla yazılır.
+const print = (o) => { let h = 7; for (const [k, v] of Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1))) for (const c of k + JSON.stringify(v)) h = (Math.imul(h, 31) + c.codePointAt(0)) | 0; return h; }; // uzun altyazının kısa izi
 const tidy = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.length - b.length || (a < b ? -1 : 1)));
-const stampOf = (p) => JSON.stringify([p.format, p.fade, p.level, projectItems(p.id).map((i) => [i.clip_id, i.start_s, i.end_s, i.volume, i.zoom, Object.values(cardOf(p, i)), ...(i.fx ? [tidy(i.fx)] : [])]), ...withEnds(p.id).filter((i) => i.end).map((i) => [i.id, i.clip_id, ...(i.volume === 1 ? [] : [i.volume])]), ...mixOf(p.id).filter((m) => m.end > m.start).map((m) => ["ses", m.clip.id, m.at, m.start, m.end, m.volume]), ...withEnds(p.id).flatMap((_, k, e) => { const j = joinOf(p, e, k); return j ? [["gecis", k, j.k, j.s]] : []; }), ...layersOf(p.id).filter((l) => l.len > 0).map((l) => ["kat", l.kind, l.clip?.id || "", l.at, l.len, l.start, l.volume, tidy(l.look)])]); // ses, geçiş ve katman yoksa eski videoların damgası aynı kalır
+const stampOf = (p) => JSON.stringify([p.format, p.fade, p.level, projectItems(p.id).map((i) => [i.clip_id, i.start_s, i.end_s, i.volume, i.zoom, Object.values(cardOf(p, i)), ...(i.fx ? [tidy(i.fx)] : [])]), ...withEnds(p.id).filter((i) => i.end).map((i) => [i.id, i.clip_id, ...(i.volume === 1 ? [] : [i.volume])]), ...mixOf(p.id).filter((m) => m.end > m.start).map((m) => ["ses", m.clip.id, m.at, m.start, m.end, m.volume]), ...withEnds(p.id).flatMap((_, k, e) => { const j = joinOf(p, e, k); return j ? [["gecis", k, j.k, j.s]] : []; }), ...layersOf(p.id).filter((l) => l.len > 0).map((l) => ["kat", l.kind, l.clip?.id || "", l.at, l.len, l.start, l.volume, tidy({ ...l.look, ...(l.look.cs && { cs: print(l.look.cs) }) })])]); // ses, geçiş ve katman yoksa eski videoların damgası aynı kalır
 // Çizime hazır kart: ad boşsa kanalın adı, logo yüklenmişse resmi.
 const pics = new Map();
 function ready4(c, i) {
@@ -39,7 +40,7 @@ function ready4(c, i) {
 
 export const view = {
   html: (id) => {
-    Object.assign(E, { pid: id, sel: null, snd: null, lay: null, ltool: null, want: null, clip: null, more: false, shape: false, tool: "kes", before: null, at: 0, playing: false, src: null });
+    Object.assign(E, { pid: id, sel: null, snd: null, lay: null, ltool: null, hold: false, want: null, clip: null, more: false, shape: false, tool: "kes", before: null, at: 0, playing: false, src: null });
     return `<header class="hero slim"><div class="head"><a class="ico" href="#/projeler" aria-label="Projelere dön">${icon("left")}</a><input type="text" class="name grow" id="pname" maxlength="80" aria-label="Proje adı"><span class="faces" id="here"></span><button class="ico" data-a="projectMenu" aria-label="Proje seçenekleri">${icon("dots")}</button></div></header>
     <div class="in editor split"><div><div class="stage"><div class="screen" id="escreen"><img id="ebg" alt=""><video id="ev" playsinline preload="metadata"></video><img id="eimg" alt=""><canvas id="ecv"></canvas></div><div class="bar" id="ebar"></div><div id="elane"></div>
       <div class="row"><button class="play" data-a="playAll" id="eplay" aria-label="Oynat">${icon("play")}</button><span class="num grow" id="eclock"></span><button class="btn main" data-a="makeSheet">${icon("film")} Videoyu hazırla</button></div></div><div id="etop"></div><div id="edone" class="stack"></div></div>
@@ -63,11 +64,11 @@ function draw(id) {
   const w = every.findIndex((i) => i.id === E.want); // ilk parça eklenince ya da intro değişince önizleme yenilensin
   if (w < 0 || every[w].clip_id !== E.clip) { E.want = null; if (clipOf(every[Math.max(0, w)])) { stop(); show(Math.max(0, w), { play: false }); } }
   $("#escreen").style.setProperty("--r", ratio(p.format)); $(".stage").classList.toggle("slim", !!(E.sel || top4)); $(".stage").classList.toggle("lay", !!top4); $("#escreen").classList.toggle("grab", E.sel ? E.tool === "yer" : !!top4 && top4.look.m !== "ses");
-  const slid = ["#eitems .tools", "#eitems .looks", "#esound .tools", "#esound .looks", "#elane .chips"].map((q) => [q, $(q)?.scrollLeft]); // yenilenince yana kaydırılan yer kaybolmasın
+  const slid = ["#eitems .tools", "#eitems .looks", "#esound .tools", "#esound .looks", "#elane .chips"].map((q) => [q, $(q)?.scrollLeft]), rows = $("#esound .caps4")?.scrollTop; // yenilenince yana kaydırılan yer kaybolmasın
   const shape = (f) => `<i class="shape" style="--r:${ratio(f)}"></i>`;
   part("etop", `<div class="chips"><button class="chip" data-a="shape" aria-expanded="${E.shape}">${shape(p.format)} Ekran ${esc(p.format)}</button>${U.length ? `<button class="chip" data-a="undo">${icon("undo")} Geri al</button>` : ""}</div>${E.shape ? `<div class="shapes">${FORMATS.map(([f, n]) => `<button data-a="format" data-f="${f}" aria-pressed="${p.format === f}">${shape(f)}<b class="num">${f}</b><span>${n}</span></button>`).join("")}</div>` : ""}`);
   part("ebar", every.map((i) => `<button data-a="select" data-id="${i.id}" style="flex:${span(i)} 1 0;--c:${i.end ? "var(--dim)" : hue(clipOf(i))}" aria-label="${esc(clipOf(i)?.title)}" aria-current="${i.id === E.want}"></button>`).join(""));
-  part("elane", every.length ? lane(tops, mix, sum) : ""); part("esound", mine ? soundPanel(mine, sum) : top4 ? layerPanel(top4, sum) : ""); paintPresets();
+  part("elane", every.length ? lane(tops, mix, sum) : ""); part("esound", mine ? soundPanel(mine, sum) : top4 ? layerPanel(top4, sum) : ""); paintPresets(); if (rows && $("#esound .caps4")) $("#esound .caps4").scrollTop = rows;
   if (!E.playing) $("#eclock").innerHTML = `<b class="big" style="font-size:20px">${time(sum)}</b><br><span class="small dim">${its.length} parça</span>`;
   const cap = (id) => every.filter((i) => i.id === id).map(capRow).join(""), top = cap("intro"), tail = cap("outro");
   const joint = (id) => { const k = every.findIndex((i) => i.id === id); return k > 0 ? jointRow(id, joinOf(p, every, k)) : ""; };

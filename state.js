@@ -152,11 +152,24 @@ export function mixOf(pid) {
   return [...own, ...ends].filter((m) => m.clip).map((m) => { const end = Math.max(m.start, Math.min(m.end, m.clip.duration, m.start + sum - m.at)); return { ...m, end, tail: end < m.clip.duration - 0.05 ? 0.4 : 0.02 }; }).sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1)); // kesilen ses birden susmasın
 }
 const RANK = { media: 1, blur: 2, emoji: 3, text: 4 };
+// Sesi duyulan her yer: sıradaki klipler ve bindirmeler, videodaki yerleriyle.
+function voices(pid, every) {
+  const lead = every[0]?.id === "intro" ? span(every[0]) : 0, out = []; let at = 0;
+  for (const i of every) { if (i.volume > 0 && !i.fx?.rv && !i.fx?.fz) out.push({ clip: i.clip_id, end: i.end, start: i.start_s, stop: i.end_s, at, sp: i.fx?.sp || 1 }); at += span(i); }
+  for (const l of S.layers.values()) if (l.project_id === pid && l.kind === "media" && l.volume > 0) out.push({ clip: l.clip_id, start: l.start_s, stop: l.end_s, at: Math.max(0, lead + l.at_s), sp: l.look?.sp || 1 });
+  return out;
+}
+/** Altyazısı çıkarılacak klipler: [{clip, start, end}]; kenarlardan biraz fazlası da dinlenir ki klip uzatılınca yazısı olsun. */
+export function spoken(pid) {
+  const by = new Map(); for (const v of voices(pid, withEnds(pid))) { const c = S.clips.get(v.clip); if (v.end || !c || c.kind === "image") continue; const o = by.get(v.clip) || { clip: c, start: Infinity, end: 0 }; o.start = Math.min(o.start, Math.max(0, v.start - 5)); o.end = Math.max(o.end, Math.min(c.duration, v.stop + 5)); by.set(v.clip, o); }
+  return [...by.values()];
+}
+const captions = (cs, pid, every) => voices(pid, every).flatMap((v) => (cs[v.clip] || []).flatMap(([s, e, t], n) => { const a = Math.max(s, v.start), b = Math.min(e, v.stop); return t && b - a > 0.15 ? [{ a: v.at + (a - v.start) / v.sp, b: v.at + (b - v.start) / v.sp, t, clip: v.clip, n }] : []; })).sort((x, y) => x.a - y.a);
 /** Videonun üstündeki katmanlar, alttan üste: at videodaki yeri, len süresi (videonun sonunu aşan kısım kesilir), start dosyanın çalmaya başladığı yer. */
 export function layersOf(pid, every = withEnds(pid)) {
   const own = vals("layers").filter((l) => l.project_id === pid); if (!own.length) return own;
   const sum = total(every), lead = every[0]?.id === "intro" ? span(every[0]) : 0, rank = (l) => (l.kind === "media" && l.look.m ? 0 : RANK[l.kind]);
-  return own.map((row) => { const look = row.look || {}, at = Math.max(0, lead + row.at_s); return { id: row.id, row, kind: row.kind, look, clip: S.clips.get(row.clip_id), at, len: Math.max(0, Math.min((row.end_s - row.start_s) / (look.sp || 1), sum - at)), start: row.start_s, volume: row.volume }; })
+  return own.map((row) => { if (row.look?.cs) return { id: row.id, row, kind: row.kind, look: row.look, at: 0, len: sum, start: 0, volume: 1, caps: captions(row.look.cs, pid, every) }; const look = row.look || {}, at = Math.max(0, lead + row.at_s); return { id: row.id, row, kind: row.kind, look, clip: S.clips.get(row.clip_id), at, len: Math.max(0, Math.min((row.end_s - row.start_s) / (look.sp || 1), sum - at)), start: row.start_s, volume: row.volume }; })
     .filter((l) => l.kind !== "media" || l.clip).sort((a, b) => rank(a) - rank(b) || a.at - b.at || (a.id < b.id ? -1 : 1));
 }
 export const total = (items) => items.reduce((s, i) => s + span(i), 0);

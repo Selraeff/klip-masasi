@@ -1,6 +1,7 @@
 // Videonun üstüne konanlar: ekleme, ayarları, ekranda parmakla yerleştirme ve önizlemede oynatma. Çizim katman.js'te.
 import { LOOKS, cssFilter } from "./arac.js";
-import { S, add, del, isMedia, layersOf, note, render, span, total, vals } from "./state.js";
+import { canHear, hear } from "./altyazi.js";
+import { S, add, del, isMedia, layersOf, note, render, span, spoken, total, vals } from "./state.js";
 import { backend } from "./backend.js";
 import { E, act, all, change, clipOf, head, lead, playFrom, secs, seekTo, shareText, step, stop, times, toPart } from "./editor.js";
 import { COLORS, EMOJI, FONTS, MODES, MOVES, PRESETS, STYLES, active, askFonts, drawLayer, emojis, hit, outline } from "./katman.js";
@@ -11,11 +12,11 @@ import { $, closeSheet, esc, icon, oops, sheet, store, time, toast, uid } from "
 const row = () => S.layers.get(E.lay), now4 = () => layersOf(E.pid).find((l) => l.id === E.lay), r2 = (v, k = 100) => Math.round(v * k) / k;
 const isFilm = (l) => l.kind === "media" && S.clips.get(l.clip_id ?? l.clip?.id)?.kind !== "image";
 const NAME = { text: "Yazı", emoji: "Emoji", blur: "Bulanık alan" }, ICON = { text: "text", emoji: "smile", blur: "blur" };
-const titleOf = (l) => (l.kind === "text" ? l.look.t?.replace(/\s+/g, " ").trim() || "Yazı" : l.kind === "emoji" ? l.look.t : l.kind === "blur" ? "Bulanık alan" : l.look.m === "ses" ? `${l.clip.title} sesi` : l.clip.title);
-const iconOf = (l) => (l.kind === "media" ? (l.look.m === "ses" ? "note" : isFilm(l) ? "over" : "pic") : ICON[l.kind]);
+const titleOf = (l) => (l.look.cs ? "Altyazı" : l.kind === "text" ? l.look.t?.replace(/\s+/g, " ").trim() || "Yazı" : l.kind === "emoji" ? l.look.t : l.kind === "blur" ? "Bulanık alan" : l.look.m === "ses" ? `${l.clip.title} sesi` : l.clip.title);
+const iconOf = (l) => (l.look.cs ? "chat" : l.kind === "media" ? (l.look.m === "ses" ? "note" : isFilm(l) ? "over" : "pic") : ICON[l.kind]);
 
 // ---- ekrandaki şerit ve ekleme düğmeleri ----
-export const layerChips = () => `<button class="chip" data-a="addText">${icon("text")} Yazı</button><button class="chip" data-a="emojiSheet">${icon("smile")} Emoji</button><button class="chip" data-a="overSheet">${icon("over")} Üste görüntü</button><button class="chip" data-a="addSound">${icon("note")} Ses</button><button class="chip" data-a="addBlur">${icon("blur")} Bulanıklaştır</button>`;
+export const layerChips = () => `<button class="chip" data-a="addText">${icon("text")} Yazı</button><button class="chip" data-a="autoText">${icon("chat")} Otomatik altyazı</button><button class="chip" data-a="emojiSheet">${icon("smile")} Emoji</button><button class="chip" data-a="overSheet">${icon("over")} Üste görüntü</button><button class="chip" data-a="addSound">${icon("note")} Ses</button><button class="chip" data-a="addBlur">${icon("blur")} Bulanıklaştır</button>`;
 export const laneLayers = (list) => list.map((l) => ({ a: l.at, b: l.at + l.len, html: (style) => `<button class="k-${l.look.m === "ses" ? "ses" : l.kind} ${l.len > 0 ? "" : "off"}" data-a="layer" data-id="${l.id}" style="${style}" aria-current="${l.id === E.lay}" aria-label="${esc(titleOf(l))}">${l.kind === "emoji" ? esc(l.look.t) : icon(iconOf(l))}<span class="cut">${l.kind === "emoji" ? "" : esc(titleOf(l))}</span></button>` }));
 
 // ---- seçilenin ayarları ----
@@ -26,10 +27,11 @@ const flip = (k, label, on, small = "") => `<label class="toggle"><span>${label}
 const pct = (v, c) => ((v / c.duration) * 100).toFixed(2);
 export function layerPanel(l, sum) {
   const k = l.look, w = l.row, c = l.clip, film = isFilm(l), mute = k.m === "ses", max = Math.max(1, sum);
-  const tools = [...(l.kind === "text" ? [["yazi", "Yazı", "edit"], ["stil", "Stil", "text"]] : []), ...(mute ? [] : [["yer", "Yerleşim", "frame"]]), ["sure", "Süre", "clock"], ...(film ? [["ses", "Ses", "vol"]] : []), ...(l.kind === "media" && !mute ? [["renk", "Renk", "drop"]] : []), ...(l.kind === "blur" || mute || (k.m && k.m !== "tam") ? [] : [["hareket", "Hareket", "spark"]])];
+  const tools = [...(l.caps ? [["satir", "Satırlar", "edit"], ["stil", "Stil", "text"]] : l.kind === "text" ? [["yazi", "Yazı", "edit"], ["stil", "Stil", "text"]] : []), ...(mute ? [] : [["yer", "Yerleşim", "frame"]]), ...(l.caps ? [] : [["sure", "Süre", "clock"]]), ...(film ? [["ses", "Ses", "vol"]] : []), ...(l.kind === "media" && !mute ? [["renk", "Renk", "drop"]] : []), ...(l.kind === "blur" || mute || (k.m && k.m !== "tam") ? [] : [["hareket", "Hareket", "spark"]])];
   const tool = tools.some((t) => t[0] === E.ltool) ? E.ltool : tools[0][0], range = (f, v, label) => `<input type="range" data-ltrim="${f}" min="0" max="${c.duration}" step="0.1" value="${v}" aria-label="${label}">`;
   const body = {
     yazi: () => `<label class="f">Yazın<textarea data-lt rows="3" maxlength="300" placeholder="Buraya yaz">${esc(k.t || "")}</textarea></label>`,
+    satir: () => { const once = new Set(), rows = l.caps.filter((c) => !once.has(c.clip + c.n) && once.add(c.clip + c.n)), rest = spoken(E.pid).some((p) => !k.cs[p.clip.id]); return `${rows.length ? `<p class="small dim">Yanlış yazılanı düzelt. Satırı boş bırakırsan görünmez.</p><div class="caps4">${rows.map((c) => `<div><button class="num" data-a="capPlay" data-n="${c.a}" aria-label="${time(c.a)} yerinden oynat">${time(c.a)}</button><input type="text" data-lc="${esc(c.clip)}|${c.n}" maxlength="120" value="${esc(c.t)}" aria-label="${time(c.a)} altyazısı"></div>`).join("")}</div>` : `<p class="small dim">Şu an videoda görünen altyazı yok.</p>`}<div class="chips flow">${rest ? `<button class="chip" data-a="capMore">${icon("plus")} Yeni kliplerin yazısını da çıkar</button>` : ""}<button class="chip" data-a="capAgain">${icon("undo")} Baştan çıkar</button></div>`; },
     stil: () => `<div class="looks wide">${PRESETS.map((p, n) => `<button data-a="layerPreset" data-n="${n}" aria-pressed="${p.fn === (k.fn || "baloo") && p.ts === (k.ts || "golge") && p.c === (k.c || "#ffffff")}" aria-label="${n + 1}. hazır stil"><canvas data-preset="${n}" width="232" height="140"></canvas></button>`).join("")}</div>
       <div><b>Renk</b><div class="grounds">${COLORS.map(([v, t]) => `<button data-a="layerSet" data-k="c" data-v="${v}" aria-pressed="${(k.c || "#ffffff") === v}" aria-label="${t}" title="${t}" style="background:${v}"></button>`).join("")}</div></div>
       <div><b>Yazı tipi</b><div class="chips flow" style="margin-top:8px">${FONTS.map(([v, t, wt, f]) => `<button class="chip" data-a="layerSet" data-k="fn" data-v="${v}" aria-pressed="${(k.fn || "baloo") === v}" style="font-family:${esc(f)};font-weight:${wt}${v === "piksel" ? ";font-size:11px" : ""}">${t}</button>`).join("")}</div></div>
@@ -47,7 +49,7 @@ export function layerPanel(l, sum) {
     renk: () => `<div class="looks">${LOOKS.map(([v, t]) => `<button data-a="layerSet" data-k="co" data-v="${v}" aria-pressed="${(k.co || "") === v}"><img src="${esc(c.thumb)}" alt="" style="filter:${cssFilter({ co: v }) || "none"}">${t}</button>`).join("")}</div>${slide("br", "Parlaklık", k.br ?? 1, 0.4, 1.8, 0.02)}${slide("ct", "Kontrast", k.ct ?? 1, 0.4, 1.8, 0.02)}${slide("st", "Canlılık", k.st ?? 1, 0, 2.5, 0.05)}`,
     hareket: () => `<div class="chips flow">${MOVES.filter(([v]) => l.kind === "text" || v !== "yaz").map(([v, t]) => `<button class="chip" data-a="layerMove" data-v="${v}" aria-pressed="${(k.an || "") === v}">${t}</button>`).join("")}</div><p class="small dim">Dokununca ekranda oynar.</p>`,
   };
-  return `<div class="item sel" id="elayer" style="--c:var(--sun)"><div class="sline"><span class="spot">${l.kind === "emoji" ? esc(k.t) : icon(iconOf(l))}</span><b class="grow cut">${esc(l.kind === "emoji" ? "Emoji" : titleOf(l))}</b><span class="small dim num" data-show="long">${time(l.len, true)}</span><button class="ico" data-a="layer" data-id="${l.id}" aria-label="Ayarları kapat">${icon("x")}</button></div><div class="panel"><div class="tools">${tools.map(([v, t, ic]) => act("layerTool", t, ic, v === tool, `data-n="${v}"`)).join("")}<i></i>${film ? act("layerPic", mute ? "Görüntüyü aç" : "Yalnız sesi", mute ? "over" : "note") : ""}${act("layerTwin", "Kopyala", "copy")}${act("layerDrop", "Çıkar", "trash")}</div>${body[tool]()}</div></div>`;
+  return `<div class="item sel" id="elayer" style="--c:var(--sun)"><div class="sline"><span class="spot">${l.kind === "emoji" ? esc(k.t) : icon(iconOf(l))}</span><b class="grow cut">${esc(l.kind === "emoji" ? "Emoji" : titleOf(l))}</b><span class="small dim num" data-show="long">${time(l.len, true)}</span><button class="ico" data-a="layer" data-id="${l.id}" aria-label="Ayarları kapat">${icon("x")}</button></div><div class="panel"><div class="tools">${tools.map(([v, t, ic]) => act("layerTool", t, ic, v === tool, `data-n="${v}"`)).join("")}<i></i>${film ? act("layerPic", mute ? "Görüntüyü aç" : "Yalnız sesi", mute ? "over" : "note") : ""}${l.caps ? "" : act("layerTwin", "Kopyala", "copy")}${act("layerDrop", "Çıkar", "trash")}</div>${body[tool]()}</div></div>`;
 }
 /** Hazır yazı stillerinin örnekleri; panel yenilenince yeniden çizilir. */
 export function paintPresets() {
@@ -70,7 +72,11 @@ export function bindPanel() {
     else { const f = d.ltrim, n = { [f]: cut4(l, f, v) }, c = S.clips.get(l.clip_id); t.value = n[f]; put(n); const m = row(), k = $(".keep", box); k.style.left = pct(m.start_s, c) + "%"; k.style.right = 100 - pct(m.end_s, c) + "%"; say(f, time(n[f], true)); }
     const m = now4(); if (m) say("long", time(m.len, true));
   });
+  box.addEventListener("keydown", (e) => { if ("lc" in e.target.dataset && e.key === "Enter") e.target.blur(); });
+  box.addEventListener("focusin", (e) => { if ("lc" in e.target.dataset) E.hold = true; }); // satırlar arasında gezerken liste yenilenmesin
+  box.addEventListener("focusout", (e) => { if ("lc" in e.target.dataset && !e.relatedTarget?.dataset?.lc) { E.hold = false; setTimeout(render, 0); } });
   box.addEventListener("change", (e) => {
+    if ("lc" in e.target.dataset && row()) { const [c, n] = e.target.dataset.lc.split("|"), cs = { ...row().look.cs }; cs[c] = cs[c].map((x, k) => (k === +n ? [x[0], x[1], e.target.value.trim()] : x)); E.hold = true; return setLook({ cs }); }
     const t = e.target, d = t.dataset, l = row(); if (!l) return; if (!Object.keys(d).some((k) => k[0] === "l")) return; E.hold = false;
     if (d.lf) return setLook({ [d.lf]: d.lf === "rd" && l.kind === "media" ? t.checked : t.checked || null });
     if ("lat" in d) return moveAt(+t.value);
@@ -78,6 +84,27 @@ export function bindPanel() {
   });
   box.addEventListener("focusout", (e) => { if ("lt" in e.target.dataset) { E.hold = false; E.before = null; setTimeout(render, 0); } }); // yazı ilk haline dönerse change gelmez
   box.addEventListener("focusin", (e) => { if ("lt" in e.target.dataset && e.target.value === FIRST) e.target.select(); });
+}
+
+// ---- otomatik altyazı ----
+const capRow = () => vals("layers").find((l) => l.project_id === E.pid && l.look?.cs);
+async function autoText(what = "") {
+  const pid = E.pid, old = capRow(); if (old && !what) return pick(old.id);
+  const parts = spoken(pid).filter((p) => what !== "more" || !old?.look.cs[p.clip.id]); if (!parts.length) return toast(all().length ? "Sesi açık bir klip yok." : "Önce projeye klip ekle."); stop();
+  if (!(await canHear())) return sheet("Otomatik altyazı", `<p>Konuşmaları yazıya dökmek telefona ağır geliyor. Bu projeyi bilgisayarda, güncel Chrome ya da Edge ile açıp yine buraya dokun.</p><p class="small dim">Çıkan altyazı telefonda da görünür; buradan düzeltir, rengini ve yerini değiştirirsin.</p><button class="btn main wide" data-close>Tamam</button>`);
+  const ctrl = new AbortController(), long = parts.reduce((s, p) => s + p.end - p.start, 0);
+  sheet("Otomatik altyazı", `<div id="cap" class="stack"><p>Kliplerdeki konuşmalar yazıya dökülür ve videonun altında çıkar. Yanlış duyulan yerleri sonra düzeltirsin.</p><p class="small dim">${time(long)} ses dinlenecek. Ses bu bilgisayarda kalır, hiçbir yere gönderilmez. Bu bilgisayarda ilk kez kullanıyorsan yaklaşık 560 MB dosya iner.</p>${old && what !== "more" ? `<p class="note warn">Altyazıda yaptığın düzeltmelerin yerine yenisi gelir.</p>` : ""}<button class="btn main wide" id="capgo">${icon("chat")} Altyazıyı çıkar</button></div>`, { closed: () => ctrl.abort() });
+  $("#capgo").onclick = async () => {
+    const box = $("#cap"), say = (t, p) => { if (box.isConnected) box.innerHTML = `<p style="margin-bottom:8px"><b>${t}, %${Math.round(p * 100)}</b><br><span class="small dim">Bitene kadar bu pencereyi açık tut. Kapatırsan durur.</span></p><div class="prog"><i style="--p:${p.toFixed(3)}"></i></div>`; }; say("Hazırlanıyor", 0);
+    try {
+      const got = await hear(parts, (x) => (x.load !== undefined ? say("Gereken dosya iniyor", x.load) : say("Konuşmalar yazıya dökülüyor", x.part)), ctrl.signal); if (ctrl.signal.aborted) return;
+      const lines = Object.values(got).flat().length; await closeSheet(); if (!lines) return toast("Kliplerde anlaşılır bir konuşma bulunamadı.");
+      const now = [...S.layers.values()].find((l) => l.project_id === pid && l.look?.cs);
+      if (now) { await change("layers", now.id, { look: { ...now.look, cs: { ...now.look.cs, ...got } } }); note(pid, "altyazıyı yeniledi"); if (E.pid === pid) pick(now.id); }
+      else { const l = { id: uid(), project_id: pid, kind: "text", clip_id: null, at_s: 0, start_s: 0, end_s: 1, volume: 1, look: { cs: got, y: 0.86, s: 0.075, ts: "kontur" }, added_by: S.me }; if (!(await add("layers", l))) return; note(pid, "altyazı ekledi"); if (E.pid === pid) { step([], [["layers", l.id]]); pick(l.id); } }
+      toast(`${lines} satır altyazı eklendi`);
+    } catch (e) { if (!ctrl.signal.aborted) { oops(e); if (box.isConnected) closeSheet(); } }
+  };
 }
 
 // ---- ekleme ----
@@ -90,7 +117,7 @@ async function put(kind, more, word) {
 }
 function pick(id, tool) {
   stop(); E.sel = null; E.snd = null; E.lay = id; E.ltool = tool || null; E.solo = false; const l = id && now4();
-  if (l && l.len > 0 && !(head() >= l.at && head() < l.at + l.len)) seekTo(l.at + Math.min(0.5, l.len / 2)); else render(); // görünmeyen bir şeyi ayarlamak zorunda kalmasın
+  if (l?.caps) { const c = !active([l], head()).length && (l.caps.find((c) => c.a > head()) || l.caps[0]); if (c) seekTo(c.a + 0.05); else render(); } else if (l && l.len > 0 && !(head() >= l.at && head() < l.at + l.len)) seekTo(l.at + Math.min(0.5, l.len / 2)); else render(); // görünmeyen bir şeyi ayarlamak zorunda kalmasın
   if (id) setTimeout(toPart, 60, "#esound");
 }
 const tall = () => { const [a, b] = S.projects.get(E.pid).format.split(":"); return +a < +b; };
@@ -144,10 +171,11 @@ function splitSound(i) {
 
 export const layerActions = {
   addText: () => put("text", { look: { t: FIRST, y: 0.8, an: "buyu" } }, "yazı ekledi"), addBlur: () => put("blur", { look: { x: 0.5, y: 0.5, w: 0.3, h: 0.2 } }, "bulanık alan ekledi"), emojiSheet: () => emojiSheet(), overSheet: () => overSheet(),
+  autoText: () => autoText(), capMore: () => autoText("more"), capAgain: () => autoText("again"), capPlay: (d) => { if (E.playing) stop(); else playFrom(Math.max(0, +d.n - 0.1)); },
   layer: (d) => pick(E.lay === d.id ? null : d.id), layerTool: (d) => { E.ltool = d.n; stop(); },
   layerSet: (d) => setLook({ [d.k]: d.v }), layerPreset: (d) => setLook(PRESETS[d.n]), layerSpot: (d) => setLook({ x: 0.5, y: +d.v }),
   layerMode: (d) => setLook({ m: d.v || null, ...(d.v ? {} : { x: row().look.x ?? 0.5, y: row().look.y ?? 0.5 }) }),
-  layerMove: (d) => { setLook({ an: d.v || null }); const l = now4(); if (l.len > 0) playFrom(l.at, l.at + Math.min(l.len, 3)); },
+  layerMove: (d) => { setLook({ an: d.v || null }); const w = now4(), l = w.caps ? active([w], head())[0] || { at: head(), len: 3 } : w; if (l.len > 0) playFrom(l.at, l.at + Math.min(l.len, 3)); },
   layerAt: (d) => moveAt(now4().at + +d.n), layerHere: () => moveAt(head(), 0), layerHear: () => (E.playing ? stop() : playFrom(now4().at)),
   layerEnd: () => { const l = now4(), n = head() - l.at; if (n < 0.3) return toast("Önce videoyu bitmesini istediğin yere getir."); change("layers", l.id, { start_s: 0, end_s: r2(n, 10) }); },
   layerWhole: () => change("layers", E.lay, { at_s: r2(-lead(), 10), start_s: 0, end_s: Math.max(0.5, r2(total(all()), 10)) }),

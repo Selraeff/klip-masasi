@@ -1,7 +1,7 @@
 // Videonun üstündeki katmanlar: bindirilen görüntü, yazı, emoji ve bulanık alan. Önizleme ile hazırlanan video aynı çizimi kullanır.
 // layers.look: {x, y: orta noktası, w: genişliği, h: bulanık alanın yüksekliği (hepsi ekranın oranı), s: yazının ya da emojinin boyu (kısa kenarın oranı), op: görünürlük, ro: eğim (derece), an: hareket,
 //  m: bindirmenin yeri (MODES), rd: yuvarlak köşe, mi: ayna, z, px, py: yarım ekranda büyütme ve kaydırma, sp: hız, co, br, ct, st: renk (arac.js), du: altındaki kliplerin sesi kapalı,
-//  t: metin, fn: yazı tipi, ts: yazı biçimi, c: yazı rengi, mo: mozaik}
+//  cs: altyazı {klip: [[başı, sonu, yazı]]}, klibin saniyesiyle; klip kesilse ya da yeri değişse de sözüyle kayar (state.js captions), t: metin, fn: yazı tipi, ts: yazı biçimi, c: yazı rengi, mo: mozaik}
 
 export const MODES = [["", "Serbest"], ["ust", "Üst yarı"], ["alt", "Alt yarı"], ["sol", "Sol yarı"], ["sag", "Sağ yarı"], ["tam", "Tam ekran"]]; // "ses": görüntüsü yok, yalnızca sesi duyulur
 const OTHER = { ust: "alt", alt: "ust", sol: "sag", sag: "sol" };
@@ -32,7 +32,11 @@ const inside = (k, x, y, R, sw, sh, W, H) => { const w = sw * k, h = sh * k, lim
 export function squeezed(fx, R, W, H, sw, sh, grow = 1) { const full = Math.max(W / sw, H / sh) / Math.min(W / sw, H / sh); return inside(Math.max(R.w / sw, R.h / sh) * Math.max(1, (fx?.z || 1) / full) * grow, fx?.x || 0, fx?.y || 0, R, sw, sh, W, H); }
 const covered = (l, R, W, H, sw, sh) => inside(Math.max(R.w / sw, R.h / sh) * Math.max(1, l.z || 1), l.px || 0, l.py || 0, R, sw, sh, W, H);
 
-export const active = (list, t) => list.filter((l) => t >= l.at && t < l.at + l.len && l.look.m !== "ses");
+/** O anda ekranda olanlar; altyazının o andaki satırı ayrı bir yazı gibi verilir. */
+export const active = (list, t) => list.flatMap((l) => {
+  if (t < l.at || t >= l.at + l.len || l.look.m === "ses") return []; if (!l.caps) return [l];
+  const c = l.caps.find((c) => t >= c.a && t < c.b); return c ? [{ ...l, at: c.a, len: c.b - c.a, look: { ...l.look, t: c.t } }] : [];
+});
 
 const scratch = document.createElement("canvas").getContext("2d");
 function lines(l, W, H) { // satırlar ekrana sığacak yerden bölünür
