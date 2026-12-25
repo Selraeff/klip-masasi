@@ -414,20 +414,32 @@ function watch() {
   attach($("#sheet video"), c.playback, () => $("#noplay")?.classList.remove("hide"));
 }
 
-function favSheet(clipId, back) {
-  const c = S.clips.get(clipId), room = clipRoom(c), rid = room && roomListId(room); let keep = favChoice().keep;
-  const mine = clipFavs(clipId)[0]; if (mine) keep = mine.expires ? KEEPS.map((k) => k[1]).find((k) => k && Math.abs(mine.expires - mine.at - k) < 1000) ?? 0 : 0;
+// want: liste -> eklensin mi, keep: ne kadar kalsın. İkisi de Kaydet'e basılınca yazılır.
+function favSheet(clipId, want = new Map(), kept = null) {
+  const c = S.clips.get(clipId), room = clipRoom(c), rid = room && roomListId(room), mine = clipFavs(clipId)[0];
+  const first = mine ? (mine.expires ? KEEPS.map((k) => k[1]).find((k) => k && Math.abs(mine.expires - mine.at - k) < 1000) ?? 0 : 0) : favChoice().keep; let keep = kept ?? first;
+  const fav = (id) => { const f = S.favs.get(id + ":" + clipId); return f && (!f.expires || f.expires > Date.now()) ? f : null; }, has = (id) => want.get(id) ?? !!fav(id);
   const draw = () => {
     const el = $("#fv"); if (!el) return;
     el.innerHTML = `<div><p style="font-weight:700;margin-bottom:8px">Ne kadar kalsın?</p><div class="chips flow">${KEEPS.map(([n, k]) => `<button class="chip" data-keep="${k}" aria-pressed="${k === keep}">${n}</button>`).join("")}</div></div>
-      <div class="stack" style="gap:8px">${[...(room && !sortedLists().some((l) => l.id === rid) ? [{ id: rid, name: roomLabel(room), emoji: roomEmoji(room) || "💬", shared: true }] : []), ...sortedLists()].sort((a, b) => (b.id === rid) - (a.id === rid) || (b.streamer_id === c.streamer_id) - (a.streamer_id === c.streamer_id)).filter((l) => !l.streamer_id || l.streamer_id === c.streamer_id || S.favs.has(l.id + ":" + clipId)).map((l) => { const f = S.favs.get(l.id + ":" + clipId), on = f && (!f.expires || f.expires > Date.now()); return `<button class="pick" data-list="${l.id}" aria-pressed="${!!on}"><span class="emo">${esc(l.emoji)}</span><span style="flex:1;min-width:0"><b class="cut" style="display:block">${esc(l.name)}</b><span class="small dim">${on ? (f.expires ? left(f.expires) : "Sınırsız") : esc(listSub(l)) || listFavs(l.id).length + " klip"}</span></span><span class="mark">${icon("check")}</span></button>`; }).join("")}</div>`;
+      <div class="stack" style="gap:8px">${[...(room && !sortedLists().some((l) => l.id === rid) ? [{ id: rid, name: roomLabel(room), emoji: roomEmoji(room) || "💬", shared: true }] : []), ...sortedLists(), ...[...want.keys()].filter((id) => id !== rid && S.lists.has(id) && !sortedLists().some((l) => l.id === id)).map((id) => S.lists.get(id))].sort((a, b) => (b.id === rid) - (a.id === rid) || (b.streamer_id === c.streamer_id) - (a.streamer_id === c.streamer_id)).filter((l) => !l.streamer_id || l.streamer_id === c.streamer_id || fav(l.id) || want.has(l.id)).map((l) => { const f = fav(l.id), on = has(l.id); return `<button class="pick" data-list="${l.id}" aria-pressed="${on}"><span class="emo">${esc(l.emoji)}</span><span style="flex:1;min-width:0"><b class="cut" style="display:block">${esc(l.name)}</b><span class="small dim">${on ? (f && keep === first ? (f.expires ? left(f.expires) : "Sınırsız") : KEEPS.find((k) => k[1] === keep)?.[0] || "Sınırsız") : esc(listSub(l)) || listFavs(l.id).length + " klip"}</span></span><span class="mark">${icon("check")}</span></button>`; }).join("")}</div>`;
   };
-  sheet("Favoriye ekle", `<div class="stack" id="fv"></div><button class="btn wide" data-a="editList" data-clip="${clipId}">${icon("plus")} Yeni liste</button><button class="btn main wide" data-close>Tamam</button>`, unlive);
+  sheet("Favoriye ekle", `<div class="stack" id="fv"></div><button class="btn wide" id="fvnew">${icon("plus")} Yeni liste</button><div class="two stick"><button class="btn" data-close>Vazgeç</button><button class="btn main" id="fvok">Kaydet</button></div>`, unlive);
   live(draw);
   $("#fv").onclick = (e) => {
     const k = e.target.closest("[data-keep]"), l = e.target.closest("[data-list]");
-    if (k) { keep = +k.dataset.keep; const { list } = favChoice(); store.set("fav", { list: list?.id, keep }); clipFavs(clipId).forEach((f) => addFav(f.list_id, clipId, keep)); draw(); }
-    else if (l) { const f = S.favs.get(l.dataset.list + ":" + clipId); if (f && (!f.expires || f.expires > Date.now())) del("favs", f.id); else if (l.dataset.list === rid) addRoomFav(room, clipId, keep); else addFav(l.dataset.list, clipId, keep); }
+    if (k) keep = +k.dataset.keep; else if (l) want.set(l.dataset.list, !has(l.dataset.list)); else return;
+    draw();
+  };
+  $("#fvnew").onclick = () => editList(null, (id) => favSheet(clipId, want.set(id, true), keep));
+  $("#fvok").onclick = async () => {
+    const all = new Map([...clipFavs(clipId).map((f) => [f.list_id, true]), ...want]);
+    await closeSheet();
+    for (const [id, on] of all) {
+      const f = fav(id);
+      if (!on) { if (f) del("favs", f.id); } else if (!f || keep !== first) { if (id === rid) await addRoomFav(room, clipId, keep); else await addFav(id, clipId, keep); }
+    }
+    toast("Favoriler kaydedildi");
   };
 }
 
@@ -459,13 +471,13 @@ function findStreamer({ q: ready = "" } = {}) {
     const b = e.target.closest("[data-id]"), s = b && found.find((x) => x.id === +b.dataset.id);
     if (!s) return;
     const old = S.streamers.get(s.id), row = { rp: null, rp_lock: false, rp_at: 0, ...old, id: s.id, slug: s.slug, name: s.name, avatar: s.avatar, added: old?.added || Date.now() };
-    if (old?.active) { await add("streamers", { ...row, active: false }); return show(); }
-    // Eklerken karakter adı da sorulur; boş bırakılabilir.
-    box.innerHTML = `<form class="stack"><div class="row"><img class="ava l" src="${esc(s.avatar)}" alt=""><b class="grow cut">${esc(s.name)}</b></div><label class="f">RP karakterinin adı<input type="text" name="n" maxlength="60" autocomplete="off" placeholder="İsteğe bağlı" value="${esc(old?.rp || "")}"></label><div class="two"><button type="button" class="btn" data-back>Vazgeç</button><button class="btn main">Kaydet</button></div></form>`;
-    const f = box.querySelector("form"); f.n.focus(); f.querySelector("[data-back]").onclick = (ev) => { ev.stopPropagation(); show(); };
+    // Eklerken karakter adı da sorulur; boş bırakılabilir. Takipteki birine dokununca aynı form açılır, hiçbir şey kendiliğinden değişmez.
+    box.innerHTML = `<form class="stack"><div class="row"><img class="ava l" src="${esc(s.avatar)}" alt=""><b class="grow cut">${esc(s.name)}</b></div><label class="f">RP karakterinin adı<input type="text" name="n" maxlength="60" autocomplete="off" placeholder="İsteğe bağlı" value="${esc(old?.rp || "")}"></label><div class="two"><button type="button" class="btn" data-back>Vazgeç</button><button class="btn main">Kaydet</button></div>${old?.active ? `<button type="button" class="btn bad wide" data-off>Takibi bırak</button>` : ""}</form>`;
+    const f = box.querySelector("form"); if (old?.active) f.querySelector("[data-off]").onclick = async (ev) => { ev.stopPropagation(); await add("streamers", { ...row, active: false }); show(); toast(`${s.name} takipten çıkarıldı`); };
+    f.n.focus(); f.querySelector("[data-back]").onclick = (ev) => { ev.stopPropagation(); show(); };
     f.onsubmit = async (ev) => {
       ev.preventDefault(); const rp = f.n.value.trim(); f.querySelector(".main").disabled = true;
-      if (await add("streamers", { ...row, active: true, ...(rp && rp !== old?.rp ? { rp, rp_lock: true } : {}) })) toast(`${s.name} eklendi`);
+      if (await add("streamers", { ...row, active: true, ...(rp !== (old?.rp || "") ? { rp: rp || null, rp_lock: true } : {}) })) toast(`${s.name} ${old?.active ? "kaydedildi" : "eklendi"}`);
       show();
     };
   };
@@ -473,15 +485,20 @@ function findStreamer({ q: ready = "" } = {}) {
   if (ready) { input.value = ready; go(); }
 }
 
-// Bir yayıncıya istenen kadar rol verilir; her dokunuş hemen kaydedilir.
-function giveRoles(id) {
-  const s = S.streamers.get(id);
-  sheet(`${s.name} rolleri`, `<p class="dim">İstediğin kadar rol seçebilirsin.</p><div class="stack" id="gr" style="gap:8px"></div><button class="btn wide" data-a="editRole" data-st="${id}">${icon("plus")} Yeni rol aç</button><button class="btn main wide" data-close>Tamam</button>`, unlive);
-  live(() => { const el = $("#gr"); if (el) el.innerHTML = roleList().map((r) => `<button class="pick" data-r="${r.id}" aria-pressed="${r.streamers.includes(id)}"><span class="dot" style="--c:${esc(r.color)}"></span><span style="flex:1;min-width:0"><b class="cut" style="display:block">${esc(r.name)}</b><span class="small dim">${r.streamers.length} yayıncı</span></span><span class="mark">${icon("check")}</span></button>`).join("") || `<p class="dim">Henüz rol yok.</p>`; });
-  $("#gr").onclick = (e) => { const r = S.roles.get(e.target.closest("[data-r]")?.dataset.r); if (r) patch("roles", r.id, { streamers: r.streamers.includes(id) ? r.streamers.filter((x) => x !== id) : [...r.streamers, id] }); };
+// Bir yayıncıya istenen kadar rol verilir. want: rol -> verilsin mi; yalnızca dokunulanlar durur ve Kaydet'e basılınca yazılır.
+function giveRoles(id, want = new Map()) {
+  const s = S.streamers.get(id), has = (r) => want.get(r.id) ?? r.streamers.includes(id);
+  sheet(`${s.name} rolleri`, `<p class="dim">İstediğin kadar rol seç, sonra Kaydet'e bas.</p><div class="stack" id="gr" style="gap:8px"></div><button class="btn wide" id="grnew">${icon("plus")} Yeni rol aç</button><div class="two stick"><button class="btn" data-close>Vazgeç</button><button class="btn main" id="grok">Kaydet</button></div>`, unlive);
+  live(() => { const el = $("#gr"); if (el) el.innerHTML = roleList().map((r) => `<button class="pick" data-r="${r.id}" aria-pressed="${has(r)}"><span class="dot" style="--c:${esc(r.color)}"></span><span style="flex:1;min-width:0"><b class="cut" style="display:block">${esc(r.name)}</b><span class="small dim">${r.streamers.length} yayıncı</span></span><span class="mark">${icon("check")}</span></button>`).join("") || `<p class="dim">Henüz rol yok.</p>`; });
+  $("#gr").onclick = (e) => { const r = S.roles.get(e.target.closest("[data-r]")?.dataset.r); if (r) { want.set(r.id, !has(r)); refreshSheet?.(); } };
+  $("#grnew").onclick = () => editRole(null, id, () => giveRoles(id, want));
+  $("#grok").onclick = async () => {
+    for (const [rid, on] of want) { const r = S.roles.get(rid); if (r && r.streamers.includes(id) !== on) patch("roles", rid, { streamers: on ? [...r.streamers, id] : r.streamers.filter((x) => x !== id) }); }
+    await closeSheet(); toast("Roller kaydedildi");
+  };
 }
 
-function editRole(id, st) {
+function editRole(id, st, then) {
   const r = S.roles.get(id), on = new Set(r?.streamers || (st ? [st] : [])); let color = r?.color || COLORS[S.roles.size % COLORS.length];
   sheet(r ? "Rolü düzenle" : "Rol aç", `<form id="rf" class="stack"><label class="f">Rolün adı<input type="text" name="n" required maxlength="40" value="${esc(r?.name)}" placeholder="Örneğin: İllegal"></label><div class="colors">${COLORS.map((c) => `<button type="button" data-c="${c}" style="--c:${c}" aria-pressed="${c === color}" aria-label="Renk ${c}"></button>`).join("")}</div>
     <p style="font-weight:700">Yayıncılara dokunarak seç</p><div class="tap">${activeStreamers().map((s) => `<button type="button" data-s="${s.id}" aria-pressed="${on.has(s.id)}"><img class="ava l" src="${esc(s.avatar)}" alt=""><span class="cut">${esc(s.name)}</span></button>`).join("")}</div>
@@ -492,11 +509,11 @@ function editRole(id, st) {
     if (s) { const v = +s.dataset.s, now = !on.has(v); now ? on.add(v) : on.delete(v); s.setAttribute("aria-pressed", now); }
     if (e.target.closest("[data-del]")) { await closeSheet(); V.roles.delete(id); del("roles", id); toast("Rol silindi", "Geri al", () => add("roles", r)); }
   };
-  $("#rf").onsubmit = async (e) => { e.preventDefault(); const n = e.target.n.value.trim(); if (!n) return; await add("roles", { id: r?.id || uid(), name: n, color, streamers: [...on], created: r?.created || Date.now() }); await closeSheet(); toast("Rol kaydedildi"); };
+  $("#rf").onsubmit = async (e) => { e.preventDefault(); const n = e.target.n.value.trim(); if (!n) return; await add("roles", { id: r?.id || uid(), name: n, color, streamers: [...on], created: r?.created || Date.now() }); if (then) then(); else await closeSheet(); toast("Rol kaydedildi"); };
 }
 
-function editList(id, clipId) {
-  const l = S.lists.get(id), c = S.clips.get(clipId); let emoji = l?.emoji || "😂";
+function editList(id, then) {
+  const l = S.lists.get(id); let emoji = l?.emoji || "😂";
   sheet(l ? "Listeyi düzenle" : "Yeni favori listesi", `<form id="lf" class="stack"><label class="f">Listenin adı<input type="text" name="n" required maxlength="60" value="${esc(l?.name)}" placeholder="Örneğin: Komik anlar"></label><div class="emos">${EMOJIS.map((x) => `<button type="button" data-e="${x}" aria-pressed="${x === emoji}">${x}</button>`).join("")}</div>
     <label class="f">Yayıncıya özel mi?<select name="s"><option value="">Hayır, herkesin klipleri</option>${activeStreamers().map((s) => `<option value="${s.id}" ${l?.streamer_id === s.id ? "selected" : ""}>Yalnızca ${esc(s.name)}</option>`).join("")}</select><small>Seçersen liste, o yayıncının klibini favorilerken en üstte çıkar.</small></label>
     <label class="toggle"><span><b>Ekip de görsün</b><br><small class="dim">Açıkken herkes görür ve klip ekleyebilir. Kapalıysa yalnızca sen görürsün.</small></span><input type="checkbox" name="sh" ${l?.shared === false ? "" : "checked"}></label>
@@ -510,7 +527,7 @@ function editList(id, clipId) {
     e.preventDefault(); const f = e.target, n = f.n.value.trim(); if (!n) return;
     const row = { id: l?.id || uid(), name: n, emoji, owner: S.me, shared: f.sh.checked, streamer_id: +f.s.value || null, created: l?.created || Date.now() };
     if (!(await add("lists", row))) return;
-    if (c) { await addFav(row.id, clipId, favChoice().keep); favSheet(clipId); } else { await closeSheet(); if (!l) location.hash = "#/liste/" + row.id; }
+    if (then) then(row.id); else { await closeSheet(); if (!l) location.hash = "#/liste/" + row.id; }
   };
 }
 
@@ -598,7 +615,7 @@ const actions = {
   toProject: async (d) => { const t = target(); if (!t) return pickProject([d.id]); if (inTarget(d.id)) return toast("Bu klip projede var", "Yine ekle", () => addClips(t.id, [d.id])); if (await addClips(t.id, [d.id])) toast(`${t.name} projesine eklendi`); },
   pickProject: () => pickProject(), findStreamer, editRole: (d) => editRole(d.id, +d.st), giveRoles: (d) => giveRoles(+d.id), profile: (d) => profile(+d.id),
   clipsOf: async (d) => { await closeSheet(); clearFilters(); V.q = ""; V.sts.clear(); V.sts.add(+d.id); V.shown = 48; location.hash = "#/klipler"; },
-  stFind: () => { if (stq) { stq = $("#sq").value = ""; render(); } $("#sq").focus(); }, editList: (d) => editList(d.id, d.clip),
+  stFind: () => { if (stq) { stq = $("#sq").value = ""; render(); } $("#sq").focus(); }, editList: (d) => editList(d.id),
   projectFrom: (d) => pickProject(favShown(d.ctx).filter((c) => !d.day || dayOf(favTime(c, d.ctx)) === d.day).sort((a, b) => a.created - b.created).map((c) => c.id)),
   createProject: () => {
     const favs = [...new Set(vals("favs").filter((f) => (!f.expires || f.expires > Date.now()) && !S.hidden.has(f.clip_id) && dayOf(S.clips.get(f.clip_id)?.created || 0) === today()).map((f) => f.clip_id))];

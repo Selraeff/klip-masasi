@@ -278,14 +278,16 @@ function ytSheet(pid) {
 
 const cur = () => S.items.get(E.sel);
 function cardSheet() {
-  const i = cur(), clip = clipOf(i), own = isMedia(clip), proj = () => S.projects.get(E.pid), c = () => cardOf(proj(), S.items.get(i.id)), save = (p, delay = 0) => patch("items", i.id, { card: { ...(S.items.get(i.id)?.card || {}), ...p } }, delay);
+  const i = cur(), clip = clipOf(i), own = isMedia(clip), proj = () => S.projects.get(E.pid), was = JSON.stringify(i.card || {}); let draft = { ...(i.card || {}) }; // Kaydet'e basılana kadar yalnızca burada durur
+  const c = () => cardOf(proj(), { ...i, card: draft }), save = (p) => { draft = { ...draft, ...p }; };
   stop();
   sheet(own ? "Başlık yazısı" : "İsim kartı", `<label class="toggle"><span><b>${own ? "Üstünde yazı göster" : "Bu klibin başında göster"}</b><br><small class="dim">${own ? "Aşağıya yazdığın metin seçtiğin tasarımla çıkar." : "Klibin başını kırpsan da kart yeni başlangıçta çıkar."}</small></span><input type="checkbox" id="kon"></label>
     <div class="stack" id="kbody"><div class="tpls">${TEMPLATES.map(([k, n]) => `<button data-tpl="${k}"><canvas width="320" height="180"></canvas>${n}</button>`).join("")}</div>
     <div><b>Ne kadar kalsın?</b><div class="chips flow" style="margin-top:8px">${SECS.map(([v, n]) => `<button class="chip" data-secs="${v}">${n}</button>`).join("")}</div></div>
     <label class="f">${own ? "Yazı" : "Ad"}<input type="text" data-k="name" maxlength="40" placeholder="${own ? "Örneğin: Haftanın en iyileri" : esc(streamerName(clip))}"></label><label class="f">Altına küçük yazı<input type="text" data-k="sub" maxlength="50" placeholder="İstersen yaz, örneğin: Komik anlar"></label>
     <label class="toggle ${own ? "hide" : ""}"><span>Kanal logosunu göster</span><input type="checkbox" id="klogo"></label></div>
-    <button class="btn wide ${own ? "hide" : ""}" id="kall">Bu görünümü bütün kliplere uygula</button><button class="btn main wide" data-close>Tamam</button>`);
+    <button class="btn wide ${own ? "hide" : ""}" id="kall">Bu görünümü bütün kliplere uygula</button><div class="two stick"><button class="btn" data-close>Vazgeç</button><button class="btn main" id="kok">Kaydet</button></div>`);
+  $("#kok").onclick = async () => { if (JSON.stringify(draft) !== was) patch("items", i.id, { card: draft }); await closeSheet(); };
   const box = $("#sheet .sh"), thumb = new Image(); thumb.src = clip.thumb || "";
   const sync = () => { const k = c(); $("#kon").checked = k.on; $("#klogo").checked = k.logo; $("#kbody").classList.toggle("hide", !k.on); box.querySelectorAll("[data-tpl]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.tpl === k.tpl)); box.querySelectorAll("[data-secs]").forEach((b) => b.setAttribute("aria-pressed", +b.dataset.secs === k.secs)); box.querySelectorAll("[data-k]").forEach((x) => { if (document.activeElement !== x) x.value = k[x.dataset.k]; }); };
   sync();
@@ -299,13 +301,13 @@ function cardSheet() {
   };
   requestAnimationFrame(loop);
   box.addEventListener("click", (e) => { const a = e.target.closest("[data-tpl]"), b = e.target.closest("[data-secs]"); if (a) save({ tpl: a.dataset.tpl }); else if (b) save({ secs: +b.dataset.secs }); else return; sync(); });
-  box.addEventListener("input", (e) => { const k = e.target.dataset.k; if (k) save({ [k]: e.target.value.trim() }, 400); });
+  box.addEventListener("input", (e) => { const k = e.target.dataset.k; if (k) save({ [k]: e.target.value.trim() }); });
   $("#kon").onchange = (e) => { save({ on: e.target.checked }); sync(); }; $("#klogo").onchange = (e) => save({ logo: e.target.checked });
   $("#kall").onclick = async () => {
     const { on, tpl, secs, logo: lg } = c(); // ad ve alt yazı klibe özel kalır
     patch("projects", E.pid, { card: { on, tpl, secs, logo: lg } });
-    for (const x of items()) if (x.card && !isMedia(clipOf(x))) { const { name, sub } = x.card; patch("items", x.id, { card: name || sub ? { name: name || "", sub: sub || "" } : null }); }
-    note(E.pid, on ? `bütün kliplere “${TEMPLATES.find((x) => x[0] === tpl)[1]}” isim kartını uyguladı` : "isim kartlarını kapattı"); toast("Bütün kliplere uygulandı");
+    for (const x of items()) if ((x.card || x.id === i.id) && !isMedia(clipOf(x))) { const { name, sub } = x.id === i.id ? draft : x.card; patch("items", x.id, { card: name || sub ? { name: name || "", sub: sub || "" } : null }); }
+    note(E.pid, on ? `bütün kliplere “${TEMPLATES.find((x) => x[0] === tpl)[1]}” isim kartını uyguladı` : "isim kartlarını kapattı"); toast("Bütün kliplere uygulandı"); await closeSheet();
   };
 }
 // ---- kendi medyan ----
@@ -386,12 +388,13 @@ export const actions = {
     const p = () => S.projects.get(E.pid); if (!items().length) return toast("Önce projeye klip ekle."); if (J.pid) return toast("Şu an bir video hazırlanıyor.");
     if (!canMake()) return toast("Bu tarayıcı video hazırlayamıyor. Güncel Chrome veya Safari ile dene.");
     let q = store.get("quality", matchMedia("(pointer: coarse)").matches ? "hizli" : "iyi");
-    const go = () => { const x = p(); $("#mk").innerHTML = `<div><b>Biçim</b><div class="chips flow" style="margin-top:8px">${[["16:9", "Yatay video"], ["9:16", "Dikey (Shorts)"]].map(([v, n]) => `<button class="chip" data-f="${v}" aria-pressed="${x.format === v}">${n}</button>`).join("")}</div></div><div><b>Kalite</b><div class="chips flow" style="margin-top:8px">${Object.entries(QUALITIES).map(([k, v]) => `<button class="chip" data-q="${k}" aria-pressed="${q === k}">${v.name} <span class="n">${v.hint}</span></button>`).join("")}</div></div>
+    const x = { format: p().format, level: p().level, fade: p().fade }, keep = () => { store.set("quality", q); patch("projects", E.pid, { ...x }); }; // düğmeye basılana kadar kaydedilmez
+    const go = () => { $("#mk").innerHTML = `<div><b>Biçim</b><div class="chips flow" style="margin-top:8px">${[["16:9", "Yatay video"], ["9:16", "Dikey (Shorts)"]].map(([v, n]) => `<button class="chip" data-f="${v}" aria-pressed="${x.format === v}">${n}</button>`).join("")}</div></div><div><b>Kalite</b><div class="chips flow" style="margin-top:8px">${Object.entries(QUALITIES).map(([k, v]) => `<button class="chip" data-q="${k}" aria-pressed="${q === k}">${v.name} <span class="n">${v.hint}</span></button>`).join("")}</div></div>
       <div>${[["level", "Klip seslerini dengele", "Kısık ve bağıran klipleri yakın seviyeye getirir."], ["fade", "Yumuşak geçiş", "Klipler arası kısa kararma."]].map(([k, n, h]) => `<label class="toggle"><span>${n}${h ? `<br><small class="dim">${h}</small>` : ""}</span><input type="checkbox" data-t="${k}" ${x[k] ? "checked" : ""}></label>`).join("")}</div>
-      <p class="small dim">${items().length} klip, ${time(total(items()))}. Yaklaşık ${mb((total(items()) * QUALITIES[q].bitrate) / 8)}. Video bu cihazda hazırlanır, sonra kendiliğinden Drive'a kaydedilir. Bitene kadar ekranı açık tut.</p><button class="btn main wide" data-go>Hazırla</button>`; };
+      <p class="small dim">${items().length} klip, ${time(total(items()))}. Yaklaşık ${mb((total(items()) * QUALITIES[q].bitrate) / 8)}. Video bu cihazda hazırlanır, sonra kendiliğinden Drive'a kaydedilir. Bitene kadar ekranı açık tut.</p><div class="two stick"><button class="btn" data-keep>Yalnızca kaydet</button><button class="btn main" data-go>Hazırla</button></div>`; };
     sheet("Videoyu hazırla", `<div class="stack" id="mk"></div>`); go();
-    $("#mk").onclick = async (e) => { const f = e.target.closest("[data-f]"), k = e.target.closest("[data-q]"); if (f) patch("projects", E.pid, { format: f.dataset.f }); else if (k) store.set("quality", (q = k.dataset.q)); else if (e.target.closest("[data-go]")) { await closeSheet(); return run(E.pid, q); } else return; go(); };
-    $("#mk").onchange = (e) => { patch("projects", E.pid, { [e.target.dataset.t]: e.target.checked }); go(); };
+    $("#mk").onclick = async (e) => { const f = e.target.closest("[data-f]"), k = e.target.closest("[data-q]"); if (f) x.format = f.dataset.f; else if (k) q = k.dataset.q; else if (e.target.closest("[data-keep]")) { keep(); await closeSheet(); return toast("Ayarlar kaydedildi"); } else if (e.target.closest("[data-go]")) { keep(); await closeSheet(); return run(E.pid, q); } else return; go(); };
+    $("#mk").onchange = (e) => { x[e.target.dataset.t] = e.target.checked; go(); };
   },
   cancelJob: () => J.ctrl?.abort(), result: () => result(E.pid), getRender: () => getRender(E.pid), saveRender: (d) => saveRender(d.id), ytSheet: (d) => ytSheet(d.id),
 };
