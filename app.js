@@ -641,7 +641,7 @@ function panelOpen() {
   };
 }
 
-// ---- eylemler ----
+// ---- eylemler ---- (editor.js ve ust.js'teki adlar da buraya eklenir; aynı ad iki yerde kullanılamaz)
 const actions = {
   shift: (d) => { const n = (Date.parse(V.to) - Date.parse(V.from)) / 86400000 + 1; const b = addDays(V.to, n * d.n); setRange(addDays(b > today() ? today() : b, 1 - n), b); },
   range: (d) => setRange(d.from, d.to), dates: () => dates(V.from, V.to, "Klipleri getir", setRange, 61), filters, clearFilters: () => { clearFilters(); V.q = ""; $("#q").value = ""; render(); },
