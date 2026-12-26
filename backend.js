@@ -14,7 +14,7 @@ async function patient(input, init = {}) {
   try { const r = await fetch(input, { ...init, signal: c.signal }), body = [204, 205, 304].includes(r.status) ? null : await r.arrayBuffer(); return new Response(body, { status: r.status, statusText: r.statusText, headers: r.headers }); }
   finally { clearTimeout(t); init.signal?.removeEventListener("abort", stop); }
 }
-export const TABLES = ["people", "settings", "streamers", "roles", "lists", "favs", "projects", "items", "activity", "videos", "renders", "rooms", "hidden", "ends", "sounds", "packs", "layers"];
+export const TABLES = ["people", "settings", "streamers", "roles", "lists", "favs", "projects", "items", "activity", "videos", "renders", "rooms", "hidden", "ends", "sounds", "packs", "layers", "jobs"];
 
 export const backend = isLocal ? await localBackend() : await supabaseBackend();
 // Profil doğrudan bu cihazdan sorulur; klip toplayan sunucunun sırasını beklemez. Olmazsa sunucudan istenir.
@@ -25,7 +25,7 @@ async function localBackend() {
   // ?k=2 ile aynı tarayıcıda ikinci kişi denenebilir.
   const slot = "km-token" + (new URLSearchParams(location.search).get("k") || "");
   const dev = Math.random().toString(36).slice(2);
-  let token = localStorage.getItem(slot) || "", project = null, onPresence = () => {}, wake = null;
+  let token = localStorage.getItem(slot) || "", project = null, onPresence = () => {}, wake = null, pc = null;
   const post = async (path, body, signal) => {
     let r;
     try { r = await patient("/yerel/" + path, { method: "POST", headers: { "Content-Type": "application/json", "X-Token": token }, body: JSON.stringify(body), signal }); }
@@ -60,6 +60,8 @@ async function localBackend() {
     signOut: async () => localStorage.removeItem(slot),
     driveFiles: location.origin + "/yerel/drive/files/",
     drive: (action, args = {}) => post("drive", { action, args }),
+    job: (what, args) => post("rpc", { name: "job_" + what, args }),
+    helping(d) { if (d !== pc) { pc = d; wake?.abort(); } },
     dropProject: (id) => post("rpc", { name: "drop_project", args: { id } }),
     list: (t, where = []) => steady(() => db(t, "list", { where })),
     insert: (t, rows) => db(t, "insert", { rows: [rows].flat() }),
@@ -78,11 +80,11 @@ async function localBackend() {
         for (;;) {
           wake = new AbortController();
           try {
-            const r = await post("poll", { since: v, project, dev }, wake.signal);
+            const r = await post("poll", { since: v, project, dev, pc }, wake.signal);
             if (r.reset || bad) onReset();
             bad = false; v = r.v;
             r.events.forEach(onChange);
-            onPresence(r.presence);
+            onPresence(r.presence, r.pcs);
           } catch (e) { if (e.name !== "AbortError") { bad = true; await new Promise((r) => setTimeout(r, 2000)); } }
         }
       })();
@@ -104,7 +106,7 @@ async function supabaseBackend() {
     if (error) { let m; try { m = (await error.context.json()).error; } catch { /* gövde yok */ } throw new Error(m || lost); }
     return data.data;
   };
-  let channel = null, me = null, project = null;
+  let channel = null, me = null, project = null, pc = null;
   sb.auth.onAuthStateChange((e) => { if (e === "SIGNED_OUT" && me) setTimeout(() => location.reload()); }); // başka sekmede çıkılırsa burası da giriş ekranına döner
   return {
     async session() {
@@ -129,6 +131,8 @@ async function supabaseBackend() {
     async signOut() { await sb.rpc("leave"); await sb.auth.signOut(); },
     driveFiles: "https://www.googleapis.com/drive/v3/files/",
     drive: (action, args) => call("drive", action, args, "Drive bağlantısına ulaşılamadı. İnternetini kontrol et."),
+    job: async (what, { id, quality, dev, part, error }) => ok(await sb.rpc("job_" + what, { send: { p_id: id, p_quality: quality, p_dev: dev }, take: { p_dev: dev }, beat: { p_id: id, p_dev: dev, p_part: part, p_error: error || null }, end: { p_id: id, p_dev: dev } }[what])),
+    helping(d) { if (d !== pc) { pc = d; channel?.track({ project, pc }); } }, // bu bilgisayar video hazırlamaya açık
     async dropProject(id) { ok(await sb.rpc("drop_project", { p_id: id })); },
     async list(t, where = []) {
       const part = (at) => steady(async () => { // Supabase tek seferde en çok 1000 satır verir
@@ -154,10 +158,10 @@ async function supabaseBackend() {
       await sb.realtime.setAuth();
       channel = sb.channel("ekip", { config: { private: true, presence: { key: me } } });
       channel.on("postgres_changes", { event: "*", schema: "public" }, (p) => onChange({ table: p.table, type: p.eventType, row: p.eventType === "DELETE" ? p.old : p.new }));
-      channel.on("presence", { event: "sync" }, () => onPresence(Object.fromEntries(Object.entries(channel.presenceState()).map(([k, l]) => [k, l.map((x) => x.project)]))));
-      channel.subscribe((s) => { if (s === "SUBSCRIBED") { channel.track({ project }); if (!first) onReset(); first = false; } });
+      channel.on("presence", { event: "sync" }, () => { const now = channel.presenceState(); onPresence(Object.fromEntries(Object.entries(now).map(([k, l]) => [k, l.map((x) => x.project)])), Object.values(now).flat().map((x) => x.pc).filter(Boolean)); });
+      channel.subscribe((s) => { if (s === "SUBSCRIBED") { channel.track({ project, pc }); if (!first) onReset(); first = false; } });
       document.addEventListener("visibilitychange", () => { if (!document.hidden) onReset(); }); // telefon uykudan dönünce kaçanları al
     },
-    lookAt(id) { if (id !== project) { project = id; channel?.track({ project }); } },
+    lookAt(id) { if (id !== project) { project = id; channel?.track({ project, pc }); } },
   };
 }

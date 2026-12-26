@@ -68,7 +68,7 @@ function paint() {
   backend.lookAt(page === "proje" ? id : null);
   const p = ["klipler", "liste", "kisi"].includes(page) ? target() : null, items = p ? projectItems(p.id) : [];
   part("dock", editor.jobBar(page === "proje" && id) || (p ? `<div class="dock"><a class="grow cut" href="#/proje/${p.id}"><b>${esc(p.name)}</b><br><span class="small num">${items.length} klip, ${time(items.length ? total(withEnds(p.id)) : 0)}</span></a><button class="ico" data-a="pickProject" aria-label="Projeyi değiştir">${icon("down")}</button><a class="btn sun" href="#/proje/${p.id}">Aç</a></div>` : ""));
-  refreshSheet?.();
+  refreshSheet?.(); editor.watch();
 }
 setPaint(paint);
 let refreshSheet = null; // açık pencerenin canlı kalan kısmı
@@ -441,6 +441,7 @@ function drawTeam() {
     <button class="btn main wide" data-a="invite">${icon("team")} Arkadaşını çağır</button>
     ${installer ? `<button class="btn wide" data-a="install">${icon("save")} Uygulama olarak kur</button>` : ""}
     <div><div class="dayhead"><h2>Kişiler</h2></div><div class="stack" style="gap:8px">${vals("people").filter((p) => p.status !== "blocked").sort((a, b) => a.created - b.created).map((p) => { const at = S.projects.get(workingOn(p.id)[0])?.name; return `<div class="pick">${face(p, isOn(p.id))}<div style="flex:1;min-width:0"><b>${esc(p.name)}</b><p class="small dim cut">${isOn(p.id) ? (at ? esc(at) + " projesinde" : "Çevrimiçi") : "Çevrimdışı"}</p></div></div>`; }).join("")}</div></div>
+    ${editor.workerBox()}
     <div><div class="dayhead"><h2>Discord</h2></div>${S.rooms.size ? `<button class="pick" data-a="dcOpen"><span style="color:#7d8bff;padding-left:8px">${icon("chat")}</span><span style="flex:1;min-width:0"><b>${S.rooms.size} oda izleniyor</b><br><span class="small dim cut" style="display:block">${esc(roomList().map((r) => "#" + roomLabel(r.name)).join(", "))}</span></span></button>` : `<p class="dim">Henüz oda seçilmedi. Yönetici odaları yönetim panelinden seçince atılan klipler Klipler sayfasında görünür.</p>`}</div>
     <div><div class="dayhead"><h2>YouTube</h2></div><button class="pick" data-a="ytSetup"><span style="color:var(--heart);padding-left:8px">${icon("yt")}</span><span style="flex:1"><b>${yt ? "Doğrudan yükleme açık" : "Doğrudan yüklemeyi aç"}</b><br><span class="small dim">${yt ? "Yükleyen kişi kendi YouTube hesabını seçer." : "Bir kez Google istemci kimliği girilir."}</span></span></button></div>
     <div><div class="dayhead"><h2>Yönetim</h2></div><button class="pick" data-a="panelOpen"><span style="color:var(--heart);padding-left:8px">${icon("team")}</span><span style="flex:1"><b>Yönetim paneli</b><br><span class="small dim">Yöneticiler şifreyle açar, telefonuna kurar.</span></span></button></div>
@@ -746,7 +747,7 @@ async function start() {
 }
 // Üyelik kapatılırsa açık ekran da kapanır (veriye erişim zaten o an kesilir).
 setInterval(async () => { if (!S.ready || document.hidden) return; try { if (!(await backend.session()).me) location.reload(); } catch { /* bağlantı yok */ } }, 60000);
-async function begin() { await connect(); shell = ""; render(); dropOldVideos(); navigator.storage?.persist?.(); }
+async function begin() { await connect(); shell = ""; render(); editor.begin(); dropOldVideos(); navigator.storage?.persist?.(); }
 
 try {
   await start();

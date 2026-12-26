@@ -5,14 +5,14 @@ import { sweep } from "./drive.js";
 import { oops, store, uid } from "./ui.js";
 
 export { span };
-export const S = { me: null, clips: new Map(), presence: {}, ready: false };
+export const S = { me: null, clips: new Map(), presence: {}, pcs: [], ready: false }; // pcs: video hazırlamaya açık bilgisayarlar
 for (const t of TABLES) S[t] = new Map();
 
 let paint = () => {}, queued = false;
 export const setPaint = (fn) => (paint = fn);
 export const render = () => { if (!queued) { queued = true; queueMicrotask(() => { queued = false; paint(); }); } };
 
-const CHILD = { lists: [["favs", "list_id"]], projects: [["items", "project_id"], ["activity", "project_id"], ["videos", "project_id"], ["renders", "id"], ["sounds", "project_id"], ["layers", "project_id"]] };
+const CHILD = { lists: [["favs", "list_id"]], projects: [["items", "project_id"], ["activity", "project_id"], ["videos", "project_id"], ["renders", "id"], ["jobs", "id"], ["sounds", "project_id"], ["layers", "project_id"]] };
 const hot = new Map(); // az önce burada değişen alanlar; sunucudan dönen eski yankı üstüne yazmasın
 
 function dropLocal(table, id) {
@@ -69,7 +69,7 @@ async function refetch(table, id) {
 
 export async function connect() {
   await loadAll();
-  await backend.live(onChange, () => loadAll().catch(oops), (p) => { if (JSON.stringify(p) !== JSON.stringify(S.presence)) { S.presence = p; render(); } });
+  await backend.live(onChange, () => loadAll().catch(oops), (p, pcs = []) => { pcs.sort(); if (JSON.stringify([p, pcs]) !== JSON.stringify([S.presence, S.pcs])) { S.presence = p; S.pcs = pcs; render(); } });
 }
 
 // Önce ekranda göster, sonra kaydet; olmazsa geri al.

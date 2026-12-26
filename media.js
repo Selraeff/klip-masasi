@@ -2,6 +2,7 @@
 // Video hazırlandıkça gider; böylece uzun video belleğe sığmak zorunda kalmaz.
 import { auth, fileUrl, keep } from "./drive.js";
 import { canMake } from "./studio.js";
+import { awake } from "./arac.js";
 
 // clips.playback: görselde ve seste "d-kimlik"; videoda "d-kimlik#başlık boyu,süre:boy,süre:boy…" (tek dosyanın içindeki parçalar)
 const pics = new Map();
@@ -70,12 +71,12 @@ class Undecoded extends Error {}
 const settle = async (p) => { try { return await p; } catch (e) { throw e instanceof Undecoded ? e : new Undecoded(e?.message || String(e)); } };
 async function video(file, info, onProgress) {
   if (!canMake()) throw new Error("Bu tarayıcı video hazırlayamıyor. Güncel Chrome veya Safari ile dene.");
-  const M = await import("mediabunny"), lock = await navigator.wakeLock?.request("screen").catch(() => null);
+  const M = await import("mediabunny"), rest = awake();
   if (!(await M.canEncodeAudio("aac"))) (await import("@mediabunny/aac-encoder")).registerAacEncoder();
   try {
     for (const make of [convert, (...x) => convert(...x, true), replay]) try { return await make(M, file, info, onProgress); } catch (e) { if (!(e instanceof Undecoded)) throw e; console.warn("video açılamadı, başka yol deneniyor:", e.message); }
     throw new Error(`“${file.name}” bu cihazda açılamadı. MP4 olarak kaydedip dene ya da videoyu çektiğin telefondan ekle.`);
-  } finally { lock?.release?.().catch(() => {}); }
+  } finally { rest(); }
 }
 // Boyuta ve süreye göre hedef: k küçültme payı, rate saniyedeki bit. Küçük ya da zaten sıkışık video gereksiz yere büyümesin.
 function aim(file, dur, w, h) {

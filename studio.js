@@ -1,10 +1,11 @@
 // Klipleri bu cihazda keser, sesini ayarlar ve tek MP4'te birleştirir (WebCodecs).
 // Klip görüntüsü doğrudan Kick'ten okunur; hazırlanan video önce bu cihazda durur.
 
-import { covers, flipped, frameSize, painter, placed, span, srcAt, stretch } from "./arac.js";
+import { awake, covers, flipped, frameSize, painter, placed, span, srcAt, stretch } from "./arac.js";
 import { active, drawLayer, fontFor, room, squeezed } from "./katman.js";
 import { drawCard, fontReady } from "./cards.js";
 import { drawJoin, joinTimes } from "./gecis.js";
+import { dropOldParts, parts } from "./parca.js";
 
 const RATE = 48000;
 export const ZOOM = 0.12; // görselin ekranda kaldığı sürede büyüme payı
@@ -27,8 +28,9 @@ async function grab(url, opt = {}) {
       throw new Error("Klip indirilemedi.");
     } catch (e) {
       if (opt.signal?.aborted) throw new Cancelled();
-      if (e.final || i >= 3) throw e.final ? e : new Error("Klip indirilemedi. İnternet bağlantını kontrol et.");
-      await new Promise((r) => setTimeout(r, 600 * 2 ** i));
+      if (e.final || i >= 6) throw e.final ? e : new Error("Klip indirilemedi. İnternet bağlantını kontrol et.");
+      await new Promise((r) => setTimeout(r, Math.min(8000, 600 * 2 ** i)));
+      while (!navigator.onLine && !opt.signal?.aborted) { i = 0; await new Promise((r) => setTimeout(r, 1000)); } // internet gelince sürer
     }
   }
 }
@@ -172,7 +174,7 @@ async function mixer(M, sounds, signal) {
 // Bindirilen klip: kareleri sırayla, sesi istenen aralık kadar verir.
 async function film(M, l, short, fps, signal) {
   const got = await download(l.clip, l.start, Math.min(l.clip.duration, l.start + l.len * (l.look.sp || 1)), short, signal), sp = l.look.sp || 1;
-  if (got.picture) { const p = got.picture; return { frame: async () => ({ w: p.width, h: p.height, draw: (g, ...b) => g.drawImage(p, ...b), close() {} }), sound: async () => null, close: () => p.close() }; }
+  if (got.picture) { const p = got.picture; return { frame: async () => ({ w: p.width, h: p.height, draw: (g, ...b) => g.drawImage(p, ...b), close() {} }), even: { v: 1 }, sound: async () => null, close: () => p.close() }; }
   const input = new M.Input({ formats: M.ALL_FORMATS, source: new M.BlobSource(got.blob) }), track = await input.getPrimaryVideoTrack(), base = got.base ?? (await input.getFirstTimestamp()) - got.at, tone = painter(l.look, 2, 2) && new Map(), even = {};
   let it = null, soft = false;
   const begin = (from) => { it = new M.VideoSampleSink(track, soft ? { hardwareAcceleration: "prefer-software" } : {}).samplesAtTimestamps((function* () { for (let q = from; (q + 0.5) / fps < l.at + l.len; q++) yield base + l.start + ((q + 0.5) / fps - l.at) * sp; })()); };
@@ -181,6 +183,7 @@ async function film(M, l, short, fps, signal) {
     const t = tone.get(key); s.draw(t.c, 0, 0, cw, ch); t.paint(t.c, t.cv); g.drawImage(t.cv, x, y, w, h);
   };
   return {
+    even,
     async frame(f) {
       if (!track) return null; if (!it) begin(f);
       let r; try { r = await it.next(); } catch (e) { if (soft || signal?.aborted) throw e; soft = true; begin(f); r = await it.next(); }
@@ -197,16 +200,87 @@ async function openTarget(M, name) {
     const dir = await navigator.storage.getDirectory();
     const handle = await dir.getFileHandle(name, { create: true });
     const stream = await handle.createWritable();
-    return { target: new M.StreamTarget(stream, { chunked: true, chunkSize: 4 * 2 ** 20 }), file: () => handle.getFile(), drop: () => dir.removeEntry(name).catch(() => {}) };
+    return { disk: true, target: new M.StreamTarget(stream, { chunked: true, chunkSize: 4 * 2 ** 20 }), file: () => handle.getFile(), drop: () => dir.removeEntry(name).catch(() => {}) };
   } catch {
     const target = new M.BufferTarget();
     return { target, file: async () => new Blob([target.buffer], { type: "video/mp4" }), drop: async () => {} };
   }
 }
 
-/** items: [{clip, start_s, end_s, volume, card, zoom, fx: araçlar (arac.js), join: parçaya girerkenki geçiş}], sounds: [{clip, at, start, end, volume, tail}], layers: [{kind, look, clip, at, len, start, volume}] (state.js layersOf) -> {file, duration, chapters} */
-export async function makeVideo({ name, items, sounds = [], layers = [], format, fade, level, quality, onProgress = () => {}, signal }) {
+const flat = (d) => (d ? new Uint8Array(d.buffer || d, d.byteOffset || 0, d.byteLength).slice() : null);
+const mark = (d) => { let h = 7; for (const x of d || []) h = (Math.imul(h, 31) + x) | 0; return (h >>> 0).toString(36); };
+// Bölümler farklı ayarlı kodlayıcılardan çıktıysa ayarlar (SPS, PPS) her anahtar karenin içine de yazılır; dosyanın başlığında yalnızca ilk bölümünkiler durur.
+function withSets(desc, data) {
+  const w = (desc[4] & 3) + 1, out = []; let k = 5;
+  for (const mask of [31, 255]) for (let n = desc[k++] & mask; n > 0; n--) { const len = desc[k] * 256 + desc[k + 1]; for (let q = w - 1; q >= 0; q--) out.push(Math.floor(len / 256 ** q) & 255); out.push(...desc.subarray(k + 2, k + 2 + len)); k += 2 + len; }
+  const all = new Uint8Array(out.length + data.length); all.set(out); all.set(data, out.length); return all;
+}
+
+// Kodlanmış kareleri toplar; her 4 saniyede bir, anahtar kareye gelince bölümü depoya yazar.
+function recorder(store, fps, from) {
+  let list = [], data = [], conf = null, start = from, last = from, saving = Promise.resolve();
+  const flush = () => {
+    if (!list.length) return;
+    const to = last + 1, v = { conf, list, data: new Uint8Array(data.reduce((n, d) => n + d.length, 0)) }, a = start; let at = 0; for (const d of data) { v.data.set(d, at); at += d.length; }
+    list = []; data = []; start = to; saving = saving.then(() => store.film(a, to, mark(v.conf?.description), v));
+  };
+  return {
+    take(p, meta) {
+      const f = Math.round(p.timestamp * fps), c = meta?.decoderConfig;
+      if (p.type === "key" && f - start >= 4 * fps) flush();
+      if (c) { const q = c.colorSpace; conf = { codec: c.codec, codedWidth: c.codedWidth, codedHeight: c.codedHeight, description: flat(c.description), colorSpace: q ? { primaries: q.primaries, transfer: q.transfer, matrix: q.matrix, fullRange: q.fullRange } : null }; }
+      list.push([p.type === "key" ? 1 : 0, f, p.data.length]); data.push(p.data); last = Math.max(last, f);
+    },
+    wait: () => saving, flush,
+  };
+}
+
+// Biten bölümleri tek dosyada birleştirir. Ses burada baştan sona tek seferde kodlanır; bölüm yerlerinde çıt duyulmaz.
+async function assemble(M, store, name, { fps, all, starts, ends, onPart, stop }) {
+  const dest = await openTarget(M, name), output = new M.Output({ format: new M.Mp4OutputFormat(dest.disk ? { fastStart: false } : {}), target: dest.target });
+  const video = new M.EncodedVideoPacketSource("avc"), audio = new M.AudioBufferSource({ codec: "aac", quality: new M.Quality({ bitrate: 192000 }) });
+  output.addVideoTrack(video, { frameRate: fps }); output.addAudioTrack(audio);
+  try {
+    await output.start(); let head = null, i = 0; const list4 = await store.chain(ends), mixed = list4.some((p) => p.sig !== list4[0].sig);
+    for (const p of list4) {
+      stop();
+      for (; i < starts.length && starts[i] < p.to; i++) { const ch = await store.heard(i), b = new AudioBuffer({ length: ch[0].length, numberOfChannels: 2, sampleRate: RATE }); ch.forEach((c, n) => { const d = b.getChannelData(n); for (let k = 0; k < c.length; k++) d[k] = c[k] / 32767; }); await audio.add(b); }
+      const { conf, list, data } = await store.get(p.k); let at = 0;
+      for (const [key, f, size] of list) {
+        let d = data.subarray(at, at + size); at += size; if (mixed && key && conf.description) d = withSets(conf.description, d);
+        await video.add(new M.EncodedPacket(d, key ? "key" : "delta", f / fps, 1 / fps), head ? undefined : { decoderConfig: { ...conf, description: conf.description || undefined, colorSpace: conf.colorSpace || undefined } }); head ||= conf;
+      }
+      onPart(p.to / all);
+    }
+    await output.finalize();
+    return { file: await dest.file(), disk: !!dest.disk };
+  } catch (e) { await output.cancel().catch(() => {}); await dest.drop(); throw e; }
+}
+
+/** items: [{clip, start_s, end_s, volume, card, zoom, fx: araçlar (arac.js), join: parçaya girerkenki geçiş}], sounds: [{clip, at, start, end, volume, tail}], layers: [{kind, look, clip, at, len, start, volume}] (state.js layersOf) -> {file, duration, chapters}
+ * key: videonun içeriğini anlatan yazı. Aynı key ile yeniden çağrılınca biten bölümler atlanır; iş kaldığı yerden sürer. */
+export async function makeVideo(opt) {
   if (!canMake()) throw new Error("Bu tarayıcı video hazırlayamıyor. Güncel Chrome veya Safari ile dene.");
+  const store = await parts(opt.name, opt.key), rest = awake(), { signal } = opt; let slept = document.hidden;
+  const seen = () => { slept ||= document.hidden; }; document.addEventListener("visibilitychange", seen);
+  try {
+    for (let had = (await store.chain()).length; ;) {
+      slept = document.hidden;
+      try { const r = await attempt(store, opt); if (r.disk) await store.clear(); return r; } // yalnızca bellekteki video kaybolabilir; onun bölümleri Drive'a kaydedilince silinir
+      catch (e) {
+        if (signal?.aborted) throw new Cancelled();
+        const now = (await store.chain()).length;
+        if (now <= had && !slept) throw e; // ilerleme yoksa hata gerçektir
+        had = now; console.warn("kaldığı yerden yeniden deneniyor:", e?.message);
+        // Telefon arkadayken kodlayıcıyı kapatır; dönünce sürsün.
+        while (document.hidden && matchMedia("(pointer: coarse)").matches) { if (signal?.aborted) throw new Cancelled(); await new Promise((r) => setTimeout(r, 500)); }
+        await new Promise((r) => setTimeout(r, 1000)); if (signal?.aborted) throw new Cancelled();
+      }
+    }
+  } finally { document.removeEventListener("visibilitychange", seen); rest(); }
+}
+
+async function attempt(store, { name, items, sounds = [], layers = [], format, fade, level, quality, onProgress = () => {}, signal }) {
   const M = await import("mediabunny");
   await Promise.all([fontReady(), fontFor(layers.filter((l) => l.kind === "text").map((l) => l.look))]);
   const { short, fps, bitrate } = QUALITIES[quality], { W, H } = frameSize(format, short);
@@ -219,16 +293,20 @@ export async function makeVideo({ name, items, sounds = [], layers = [], format,
   const soften = "filter" in g, bk = (soften ? 135 : 18) / Math.min(W, H), bw = Math.round(W * bk), bh = Math.round(H * bk);
   const tiny = new OffscreenCanvas(bw, bh), tg = tiny.getContext("2d", { alpha: false });
   if (soften) tg.filter = "blur(7px)";
-  const total = items.reduce((s, i) => s + span(i), 0);
-  const dest = await openTarget(M, name);
-  const output = new M.Output({ format: new M.Mp4OutputFormat(dest.target instanceof M.BufferTarget ? {} : { fastStart: false }), target: dest.target });
-  const video = new M.CanvasSource(canvas, { codec: "avc", quality: new M.Quality({ bitrate }), keyFrameInterval: 2 });
-  const audio = new M.AudioBufferSource({ codec: "aac", quality: new M.Quality({ bitrate: 192000 }) });
-  output.addVideoTrack(video, { frameRate: fps });
-  output.addAudioTrack(audio);
   const stop = () => { if (signal?.aborted) throw new Cancelled(); };
-  const chapters = [], lock = await navigator.wakeLock?.request("screen").catch(() => null);
-  let done = 0, frame = 0, mix = null;
+  const counts = items.map((it) => Math.max(1, Math.round(span(it) * fps))), starts = [], ends = []; let all = 0; for (const n of counts) { starts.push(all); ends.push((all += n)); }
+  const cameIn = (i) => (i && items[i]?.join ? joinTimes(items[i].join, span(items[i - 1]), span(items[i])).in : 0);
+  const chapters = items.map((it, i) => ({ at: starts[i] / fps, clip: it.clip }));
+  // Nereden sürecek: biten son bölümün sonu. Geçişin içine denk gelirse bir bölüm geriden, çünkü önceki klibin son karesi gerekir.
+  const done = [0, ...(await store.chain(ends)).map((p) => p.to)].filter((f) => { const i = ends.findIndex((e) => f < e); return i < 0 || !cameIn(i) || (f - starts[i]) / fps >= cameIn(i); }).pop(), first = ends.findIndex((e) => done < e);
+  await store.cut(done);
+  const finish = async () => { const r = await assemble(M, store, name, { fps, all, starts, ends, stop, onPart: (x) => onProgress({ part: 0.96 + 0.04 * x, step: "bölümler birleştiriliyor" }) }); return { ...r, duration: all / fps, chapters }; };
+  if (first < 0) return finish();
+  const tape = recorder(store, fps, done);
+  const output = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: false }), target: new M.NullTarget() }); // yalnızca kodlayıcı için; kareler tape'e gider
+  const video = new M.CanvasSource(canvas, { codec: "avc", quality: new M.Quality({ bitrate }), keyFrameInterval: 2, onEncodedPacket: tape.take });
+  output.addVideoTrack(video, { frameRate: fps });
+  let frame = done, mix = null;
   const films = new Map(); // açık bindirmeler
   const dress = async () => { // katmanları biten karenin üstüne çizer
     const now = (frame + 0.5) / fps; for (const l of active(layers, now)) { const src = l.kind === "media" ? await films.get(l)?.frame(frame) : null; drawLayer(o, W, H, l, now - l.at, src, canvas); src?.close(); }
@@ -238,7 +316,11 @@ export async function makeVideo({ name, items, sounds = [], layers = [], format,
     const to = from + out.length / RATE, ch = [out.getChannelData(0), out.getChannelData(1)]; let hit = false;
     for (const [l, f] of films) if (l.at + l.len <= from) { f.close(); films.delete(l); }
     for (const l of layers) if (l.kind === "media" && l.at < to && l.at + l.len > from) {
-      if (!films.has(l)) films.set(l, await film(M, l, short, fps, signal)); stop();
+      if (!films.has(l)) {
+        const f = await film(M, l, short, fps, signal); films.set(l, f);
+        for (let k = 0; level && k < items.length && starts[k] / fps < from; k++) { const a = Math.max(l.at, starts[k] / fps), b = Math.min(l.at + l.len, ends[k] / fps); if (b > a && !f.even.v) await f.sound(a, b, level); } // yarıdan sürerken ses seviyesi baştaki gibi olsun
+      }
+      stop();
       if (l.look.du) { const a = Math.round((l.at - from) * RATE), b = Math.round((l.at + l.len - from) * RATE), r = RATE * 0.03; for (const c of ch) for (let i = Math.max(0, a); i < Math.min(c.length, b); i++) c[i] *= Math.max(0, 1 - (i - a) / r, 1 - (b - i) / r); }
     }
     for (const [l, f] of films) { const a = Math.max(from, l.at), b = Math.min(to, l.at + l.len), s = await f.sound(a, b, level); if (!s) continue; hit = true; const off = Math.round((a - from) * RATE); ch.forEach((c, n) => { const d = s.getChannelData(n); for (let i = 0, end = Math.min(d.length, c.length - off); i < end; i++) c[off + i] += d[i]; }); }
@@ -250,16 +332,18 @@ export async function makeVideo({ name, items, sounds = [], layers = [], format,
   try {
     mix = await mixer(M, sounds, signal);
     await output.start();
-    let next = load(items[0]);
-    for (let i = 0; i < items.length; i++) {
+    const tell = (i) => onProgress({ part: (0.96 * frame) / all, step: `${i + 1}/${items.length} parça` });
+    const keepSound = async (i, out) => store.sound(i, [0, 1].map((n) => { const c = out.getChannelData(n), v = new Int16Array(c.length); for (let k = 0; k < c.length; k++) v[k] = Math.round(Math.max(-1, Math.min(1, c[k])) * 32767); return v; }));
+    let next = load(items[first]);
+    for (let i = first; i < items.length; i++) {
       const it = items[i];
-      onProgress({ part: done / total, step: `${i + 1}/${items.length} parça` });
+      tell(i);
       const { blob, at, picture, base: zero } = await next;
       next = load(items[i + 1]); // sıradakini şimdiden indir
       stop();
-      const count = Math.max(1, Math.round(span(it) * fps)), sound = Math.round((count / fps) * RATE);
-      const fx = it.fx || {}, tint = painter(fx, W, H), after = items[i + 1], come = i && it.join, go = after?.join, side = come ? joinTimes(come, span(items[i - 1]), span(it)).in : 0, exit = go ? joinTimes(go, span(it), span(after)).out : 0;
-      let n = 0;
+      const count = counts[i], sound = Math.round((count / fps) * RATE);
+      const fx = it.fx || {}, tint = painter(fx, W, H), after = items[i + 1], come = i && it.join, go = after?.join, side = cameIn(i), exit = go ? joinTimes(go, span(it), span(after)).out : 0;
+      let n = frame - starts[i];
       g.globalAlpha = 1; g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
       // put: görüntüyü verilen tuvale çizer; sw, sh: görüntünün boyu
       const paint = (sw, sh, put) => {
@@ -295,11 +379,11 @@ export async function makeVideo({ name, items, sounds = [], layers = [], format,
         }
         if (layers.length) await dress();
         await video.add(frame / fps, 1 / fps);
-        frame++; n++;
-        if (n % 15 === 0) onProgress({ part: (done + n / fps) / total, step: `${i + 1}/${items.length} parça` });
+        frame++; n++; await tape.wait();
+        if (n % 15 === 0) tell(i);
       };
       if (picture) {
-        await audio.add(await blend(new AudioBuffer({ length: sound, numberOfChannels: 2, sampleRate: RATE }), frame / fps));
+        await keepSound(i, await blend(new AudioBuffer({ length: sound, numberOfChannels: 2, sampleRate: RATE }), starts[i] / fps));
         while (n < count) { stop(); paint(picture.width, picture.height, (c, ...box) => c.drawImage(picture, ...box)); await push(); }
         picture.close();
       } else {
@@ -308,7 +392,7 @@ export async function makeVideo({ name, items, sounds = [], layers = [], format,
           const track = await input.getPrimaryVideoTrack();
           if (!track) throw new Error(`“${it.clip.title}” klibinde görüntü yok.`);
           const base = zero ?? (await input.getFirstTimestamp()) - at; // klibin 0. saniyesinin akıştaki yeri
-          await audio.add(await blend(fx.fz ? new AudioBuffer({ length: sound, numberOfChannels: 2, sampleRate: RATE }) : await clipAudio(M, input, base, it, sound, { level, edges: [come, go].map((j, k) => Math.max(j ? 0.1 : fade ? 0.25 : 0.008, (k ? fx.fo : fx.fi) || 0)) }), frame / fps));
+          await keepSound(i, await blend(fx.fz ? new AudioBuffer({ length: sound, numberOfChannels: 2, sampleRate: RATE }) : await clipAudio(M, input, base, it, sound, { level, edges: [come, go].map((j, k) => Math.max(j ? 0.1 : fade ? 0.25 : 0.008, (k ? fx.fo : fx.fi) || 0)) }), starts[i] / fps));
           const times = function* () { for (let q = n; q < count; q++) yield base + srcAt(it, (q + 0.5) / fps); };
           const copy = (s, cv) => { cv ||= new OffscreenCanvas(s.displayWidth, s.displayHeight); s.draw(cv.getContext("2d"), 0, 0, cv.width, cv.height); return cv; }, show = (cv) => paint(cv.width, cv.height, (c, ...box) => c.drawImage(cv, ...box)), pool = [];
           for (const how of [{}, { hardwareAcceleration: "prefer-software" }]) try { // cihazın çözücüsü takılırsa kaldığı kareden yazılımla sürer
@@ -329,17 +413,13 @@ export async function makeVideo({ name, items, sounds = [], layers = [], format,
           } catch (e) { if (signal?.aborted || how.hardwareAcceleration) throw e; console.warn("görüntü yeniden deneniyor:", e.message); }
         } finally { input.dispose(); }
       }
-      chapters.push({ at: (frame - n) / fps, clip: it.clip });
-      done += span(it);
     }
-    onProgress({ part: 0.995, step: "Dosya tamamlanıyor" });
-    await output.finalize();
-    return { file: await dest.file(), duration: frame / fps, chapters };
+    await output.finalize(); tape.flush(); await tape.wait();
   } catch (e) {
-    await output.cancel().catch(() => {});
-    await dest.drop();
+    await output.cancel().catch(() => {}); await tape.wait().catch(() => {});
     throw signal?.aborted ? new Cancelled() : e;
-  } finally { mix?.close(); for (const f of films.values()) f.close(); lock?.release?.().catch(() => {}); }
+  } finally { mix?.close(); for (const f of films.values()) f.close(); }
+  return finish();
 }
 
 /** Drive'daki hazır videoyu bu cihaza indirir. */
@@ -369,4 +449,5 @@ export async function dropOldVideos(days = 3) {
       if (h.kind === "file" && name.endsWith(".mp4") && (await h.getFile()).lastModified < Date.now() - days * 86400000) await dir.removeEntry(name);
     }
   } catch { /* desteklenmiyor */ }
+  await dropOldParts();
 }

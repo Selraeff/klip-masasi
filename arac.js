@@ -74,3 +74,11 @@ export function stretch(ch, length, speed) {
   }
   return out.map((w) => w.subarray(0, length));
 }
+
+/** Uzun iş sürerken ekran kapanmasın; başka uygulamadan dönünce yeniden alınır. ui.js'te değil, çünkü onu yukle.html açamaz. -> bırakma işlevi */
+export function awake() {
+  let lock = null, over = false;
+  const take = async () => { if (over || document.hidden || (lock && !lock.released)) return; const got = await navigator.wakeLock?.request("screen").catch(() => null); if (over || (lock && !lock.released)) got?.release().catch(() => {}); else lock = got; };
+  document.addEventListener("visibilitychange", take); take();
+  return () => { over = true; document.removeEventListener("visibilitychange", take); lock?.release().catch(() => {}); };
+}
