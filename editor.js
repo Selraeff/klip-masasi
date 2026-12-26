@@ -42,13 +42,14 @@ function ready4(c, i) {
 
 export const view = {
   html: (id) => {
+    if (E.big) shrink();
     Object.assign(E, { pid: id, sel: null, snd: null, lay: null, ltool: null, hold: false, want: null, clip: null, more: false, shape: false, tool: "kes", before: null, at: 0, playing: false, src: null });
     return `<header class="hero slim"><div class="head"><a class="ico" href="#/projeler" aria-label="Projelere dön">${icon("left")}</a><input type="text" class="name grow" id="pname" maxlength="80" aria-label="Proje adı"><span class="faces" id="here"></span><button class="ico" data-a="projectMenu" aria-label="Proje seçenekleri">${icon("dots")}</button></div></header>
-    <div class="in editor split"><div><div id="ejob"></div><div class="stage"><div class="screen" id="escreen"><img id="ebg" alt=""><video id="ev" playsinline preload="metadata"></video><img id="eimg" alt=""><canvas id="ecv"></canvas></div><div class="bar" id="ebar"></div><div id="elane"></div>
-      <div class="row"><button class="play" data-a="playAll" id="eplay" aria-label="Oynat">${icon("play")}</button><span class="num grow" id="eclock"></span><button class="btn main" data-a="makeSheet">${icon("film")} Videoyu hazırla</button></div></div><div id="etop"></div><div id="edone" class="stack"></div></div>
+    <div class="in editor split"><div><div id="ejob"></div><div class="stage"><div class="screen" id="escreen"><img id="ebg" alt=""><video id="ev" playsinline preload="metadata"></video><img id="eimg" alt=""><canvas id="ecv"></canvas><button class="ico grow4" data-a="big" aria-label="Tam ekranda izle">${icon("full")}</button></div><div class="bar" id="ebar"></div><div id="elane"></div>
+      <div class="row"><button class="play" data-a="playAll" id="eplay" aria-label="Oynat">${icon("play")}</button><input type="range" class="vol" id="eseek" min="0" step="0.1" value="0" aria-label="Videonun neresi"><span class="num grow" id="eclock"></span><button class="btn main" data-a="makeSheet">${icon("film")} Videoyu hazırla</button></div><button class="ico" id="ebigx" data-a="small" aria-label="Tam ekrandan çık">${icon("x")}</button></div><div id="etop"></div><div id="edone" class="stack"></div></div>
       <div><div id="esound"></div><div id="eitems"></div><div id="emore"></div><div id="elog"></div></div></div>`;
   },
-  enter: async (id) => { U.length = 0; setTarget(id); bindFrame(); bindTouch(); bindVideo(); bindDrag(); bindSound(); bindPanel(); if (!ready.has(id)) { const f = await savedVideo(id + ".mp4"), m = store.get("video-" + id); if (f && m) { ready.set(id, { file: f, url: URL.createObjectURL(f), ...m }); render(); } } },
+  enter: async (id) => { U.length = 0; setTarget(id); bindFrame(); bindTouch(); bindVideo(); bindDrag(); bindSound(); bindPanel(); bindBig(); if (!ready.has(id)) { const f = await savedVideo(id + ".mp4"), m = store.get("video-" + id); if (f && m) { ready.set(id, { file: f, url: URL.createObjectURL(f), ...m }); render(); } } },
   draw,
 };
 
@@ -65,13 +66,13 @@ function draw(id) {
   mixer.warm(mix);
   const w = every.findIndex((i) => i.id === E.want); // ilk parça eklenince ya da intro değişince önizleme yenilensin
   if (w < 0 || every[w].clip_id !== E.clip) { E.want = null; if (clipOf(every[Math.max(0, w)])) { stop(); show(Math.max(0, w), { play: false }); } }
-  $("#escreen").style.setProperty("--r", ratio(p.format)); $(".stage").classList.toggle("slim", !!(E.sel || top4)); $(".stage").classList.toggle("lay", !!top4); $("#escreen").classList.toggle("grab", E.sel ? E.tool === "yer" : !!top4 && top4.look.m !== "ses");
+  $("#escreen").style.setProperty("--r", ratio(p.format)); $(".stage").classList.toggle("slim", !!(E.sel || top4)); $(".stage").classList.toggle("lay", !!top4); $(".stage").classList.toggle("wide", ratio(p.format) > 1.2); $("#escreen").classList.toggle("grab", E.sel ? E.tool === "yer" : !!top4 && top4.look.m !== "ses");
   const slid = ["#eitems .tools", "#eitems .looks", "#esound .tools", "#esound .looks", "#elane .chips"].map((q) => [q, $(q)?.scrollLeft]), rows = $("#esound .caps4")?.scrollTop; // yenilenince yana kaydırılan yer kaybolmasın
   const shape = (f) => `<i class="shape" style="--r:${ratio(f)}"></i>`;
   part("etop", `<div class="chips"><button class="chip" data-a="shape" aria-expanded="${E.shape}">${shape(p.format)} Ekran ${esc(p.format)}</button>${U.length ? `<button class="chip" data-a="undo">${icon("undo")} Geri al</button>` : ""}</div>${E.shape ? `<div class="shapes">${FORMATS.map(([f, n]) => `<button data-a="format" data-f="${f}" aria-pressed="${p.format === f}">${shape(f)}<b class="num">${f}</b><span>${n}</span></button>`).join("")}</div>` : ""}`);
   part("ebar", every.map((i) => `<button data-a="select" data-id="${i.id}" style="flex:${span(i)} 1 0;--c:${i.end ? "var(--dim)" : hue(clipOf(i))}" aria-label="${esc(clipOf(i)?.title)}" aria-current="${i.id === E.want}"></button>`).join(""));
   part("elane", every.length ? lane(tops, mix, sum) : ""); part("esound", mine ? soundPanel(mine, sum) : top4 ? layerPanel(top4, sum) : ""); paintPresets(); if (rows && $("#esound .caps4")) $("#esound .caps4").scrollTop = rows;
-  if (!E.playing) $("#eclock").innerHTML = `<b class="big" style="font-size:20px">${time(sum)}</b><br><span class="small dim">${its.length} parça</span>`;
+  if (!E.playing && !E.big) $("#eclock").innerHTML = `<b class="big" style="font-size:20px">${time(sum)}</b><br><span class="small dim">${its.length} parça</span>`;
   const cap = (id) => every.filter((i) => i.id === id).map(capRow).join(""), top = cap("intro"), tail = cap("outro");
   const joint = (id) => { const k = every.findIndex((i) => i.id === id); return k > 0 ? jointRow(id, joinOf(p, every, k)) : ""; };
   part("eitems", top + (its.length ? its.map((i, k) => joint(i.id) + row(i, k, its.length)).join("") + joint("outro") + tail + `<a class="btn wide" style="margin-top:12px" href="#/klipler">${icon("plus")} Klip ekle</a><button class="btn wide" style="margin-top:8px" data-a="addMedia">${icon("pic")} Kendi videonu veya görselini ekle</button><button class="btn wide" style="margin-top:8px" data-a="addSound">${icon("note")} Ses dosyası ekle</button><button class="btn wide" style="margin-top:4px;background:none" data-a="addLink">${icon("link")} Kick bağlantısıyla ekle</button>`
@@ -292,12 +293,13 @@ function bindVideo() {
       const moving = E.playing && (clock || (!v.paused && !v.seeking && v.readyState > 2 && E.src === clipOf(i)?.playback)); mixer.sync(mixOf(E.pid), now, moving);
       const mute = syncLayers(tops, now, moving) || !i.volume; if (!pic && here && v.muted !== mute) v.muted = mute;
     }
+    if (E.big && i) bigTick(now, total(its), ms);
     if (i && E.playing && (clock || (!v.seeking && here))) {
       if (local(i) >= span(i) - 0.03 || (!clock && v.ended)) { if (E.solo || k + 1 >= its.length) stop(); else show(k + 1, { play: true }); }
-      else $("#eclock").textContent = `${time(total(its.slice(0, k)) + local(i))} / ${time(total(its))}`;
+      else if (!E.big) $("#eclock").textContent = `${time(total(its.slice(0, k)) + local(i))} / ${time(total(its))}`;
     }
     if (E.until && E.playing && head() >= E.until) stop();
-    const cv = $("#ecv"), r = cv.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1), w = Math.round(r.width * dpr), h = Math.round(r.height * dpr), g = cv.getContext("2d");
+    const cv = $("#ecv"), dpr = Math.min(2, devicePixelRatio || 1), w = Math.round(cv.clientWidth * dpr), h = Math.round(cv.clientHeight * dpr), g = cv.getContext("2d");
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } else g.clearRect(0, 0, w, h);
     if (i && w) {
       const p = S.projects.get(E.pid), t = local(i), c = cardOf(p, i), card = (g, w4 = w, h4 = h) => { if (c.on) drawCard(g, w4, h4, ready4(c, i), E.playing ? t : Math.max(t, c.secs ? Math.min(1, span(i) / 2) : 1), span(i)); }, on = active(tops, now), R = room(on, w, h);
@@ -308,6 +310,37 @@ function bindVideo() {
   };
   fontReady(); requestAnimationFrame(tick);
  if (all().length) show(0, { play: false });
+}
+
+// ---- tam ekranda izleme: aynı önizleme ekranı kaplar, telefon dikken yatay video yan döner ----
+const B = { seen: 0, drag: null, y: 0, calm: false, sent: 0 }; // seen: düğmelere son dokunuş, drag: parmakla sarılan yer
+function bigTick(now, sum, ms) {
+  const at = B.drag ?? now, bar = $("#eseek"); bar.max = sum.toFixed(1); if (B.drag === null) bar.value = at;
+  const text = `${time(Math.min(at, sum))} / ${time(sum)}`, el = $("#eclock"); if (el.textContent !== text) el.textContent = text;
+  $(".stage").classList.toggle("calm", E.playing && B.drag === null && ms - B.seen > 2600);
+}
+async function enlarge(from) {
+  if (E.big || !all().length) return; const at = from ?? head(), root = document.documentElement;
+  stop(); B.y = scrollY; B.seen = performance.now(); B.drag = null; B.out = false; Object.assign(E, { big: true, sel: null, snd: null, lay: null, solo: false });
+  $(".stage").classList.add("big"); document.body.classList.add("held4"); history.pushState({ big: 1 }, ""); render(); playFrom(at > total(all()) - 0.5 ? 0 : at);
+  if (root.requestFullscreen) await root.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
+}
+function shrink() { // geri tuşu, çarpı ve Esc hep buraya gelir
+  if (!E.big) return; E.big = false; B.drag = null; document.body.classList.remove("held4"); $(".stage")?.classList.remove("big", "calm");
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if ($(".stage")) { stop(); scrollTo({ top: B.y, behavior: "instant" }); }
+}
+const unbig = () => { if (E.big && !B.out) { B.out = true; history.back(); } }; // çarpı ve Esc üst üste gelirse projeden çıkılmasın
+addEventListener("popstate", shrink); document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) unbig(); });
+addEventListener("keydown", (e) => { if (!E.big) return; if (e.key === "Escape") unbig(); else if (e.key === " " && e.target.tagName !== "BUTTON") { e.preventDefault(); bigPlay(); } B.seen = performance.now(); });
+const bigPlay = () => { if (E.playing) return stop(); const at = head(); playFrom(at > total(all()) - 0.3 ? 0 : at); };
+function bindBig() {
+  const st = $(".stage"), bar = $("#eseek"), seen = () => { B.seen = performance.now(); };
+  const bare = (e) => E.big && !e.target.closest("button, input");
+  st.addEventListener("pointerdown", (e) => { B.calm = st.classList.contains("calm"); seen(); if (bare(e)) e.stopPropagation(); }, true); // büyükken dokunmak yazıyı ya da emojiyi seçmesin st.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") seen(); });
+  st.addEventListener("click", (e) => { if (!bare(e)) return; e.stopPropagation(); if (!B.calm) bigPlay(); }, true);
+  bar.addEventListener("input", () => { if (B.drag === null) B.on = E.playing; B.drag = +bar.value; seen(); if (performance.now() - B.sent > 180) { B.sent = performance.now(); seekTo(B.drag); } });
+  bar.addEventListener("change", () => { const at = +bar.value; B.drag = null; seen(); if (B.on && at < total(all()) - 0.3) playFrom(at); else seekTo(at); });
 }
 
 // Yerleşimi, rengi ve arka planı önizlemeye uygular.
@@ -456,7 +489,7 @@ function keptBox(pid) {
 // Drive'daki video: cihazın kendi indiricisiyle iner ya da uygulamada açılır.
 function driveVideo(pid) {
   const d = S.renders.get(pid), p = S.projects.get(pid); if (!d || !p) return;
-  sheet("Video hazır", `<p class="dim num">${esc(S.people.get(d.person_id)?.name || "Ekip")} hazırladı, ${ago(d.at)}. ${time(d.duration)}, ${mb(d.bytes)}</p><button class="btn main wide" id="dl">${icon("save")} Cihaza indir</button><p class="small dim">İndirmeyi cihazın kendisi yapar, uygulamadan çıksan da sürer. Bunun için video 3 saatliğine bağlantısı olan herkese açılır, sonra kendiliğinden kapanır.</p><button class="btn wide" data-a="getRender">${icon("play")} Aç, izle veya YouTube'a yükle</button>`);
+  sheet("Video hazır", `<p class="dim num">${esc(S.people.get(d.person_id)?.name || "Ekip")} hazırladı, ${ago(d.at)}. ${time(d.duration)}, ${mb(d.bytes)}</p><button class="btn main wide" id="dl">${icon("save")} Cihaza indir</button><p class="small dim">İndirmeyi cihazın kendisi yapar, uygulamadan çıksan da sürer. Bunun için video 3 saatliğine bağlantısı olan herkese açılır, sonra kendiliğinden kapanır.</p><button class="btn wide" data-a="getRender">${icon("play")} Aç, izle veya YouTube'a yükle</button>${descBox()}`); bindDesc(d);
   $("#dl").onclick = async (e) => {
     const b = e.currentTarget; b.disabled = true;
     try { const { url } = await backend.drive("open", { project: pid }); going = Date.now(); location.href = url; toast("İndirme başlıyor. Bildirimlerden izleyebilirsin."); } catch (err) { oops(err); }
@@ -556,17 +589,35 @@ function result(pid) {
   youtube.warmUp();
   const f = new File([r.file], fileName(p), { type: "video/mp4" }), share = navigator.canShare?.({ files: [f] });
   sheet("Video hazır", `<video class="watch" src="${r.url}" controls playsinline style="${ratio(p.format) < 1.7 ? `aspect-ratio:${ratio(p.format)};max-height:50dvh;width:auto;max-width:100%;margin:auto` : ratio(p.format) > 1.8 ? "aspect-ratio:21/9" : ""}"></video><p class="dim num">${time(r.duration)}, ${mb(r.file.size)}</p><div id="kept" data-id="${pid}">${keptBox(pid)}</div>
-    <button class="btn main wide" data-a="ytSheet" data-id="${pid}">${icon("yt")} YouTube'a yükle</button>${share ? `<button class="btn wide" id="sharefile">${icon("share")} Paylaş</button>` : ""}<a class="btn wide" href="${r.url}" download="${esc(fileName(p))}">${icon("save")} Cihaza kaydet</a>`);
+    <button class="btn main wide" data-a="ytSheet" data-id="${pid}">${icon("yt")} YouTube'a yükle</button>${share ? `<button class="btn wide" id="sharefile">${icon("share")} Paylaş</button>` : ""}<a class="btn wide" href="${r.url}" download="${esc(fileName(p))}">${icon("save")} Cihaza kaydet</a>${descBox()}`); bindDesc(r);
   if (share) $("#sharefile").onclick = () => navigator.share({ files: [f], title: p.name }).catch((e) => { if (e.name !== "AbortError") toast("Paylaşılamadı. Cihaza kaydedip oradan gönder."); });
 }
-export function describe(chapters) {
-  const names = [...new Map(chapters.filter((c) => c.name).map((c) => [c.name, c.slug])).entries()];
-  return chapters.map((c) => `${time(Math.floor(c.at))} ${c.name ? c.name + ": " : ""}${c.title}`).join("\n") + (names.length ? "\n\nYayıncılar\n" + names.map(([n, s]) => `${n}: https://kick.com/${s}`).join("\n") : "");
+// ---- YouTube açıklaması: saniyeleriyle yayıncılar ----
+let titled = false; // klip başlıkları da yazılsın mı
+const mark = (s) => { const h = Math.floor(s / 3600), two = (n) => String(n).padStart(2, "0"); return h ? `${h}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : time(s); };
+/** YouTube videoyu bölümlere ancak ilki 0:00'da başlayan, her biri en az 10 saniyelik en az 3 satırla ayırır; daha kısa klipler aynı satırda birleşir. -> {lines, split} */
+export function chaptersOf({ chapters, duration }, full = titled) {
+  const list = [], join = (a) => { const t = [...new Set(a)], own = t.filter((x) => !["Intro", "Outro"].includes(x)); return (own.length ? own : t).join(", "); };
+  for (const c of chapters) { const text = c.name ? c.name + (full ? ": " + c.title : "") : c.title; if (list.at(-1)?.text !== text) list.push({ at: list.length ? Math.floor(c.at) : 0, text }); }
+  const out = []; for (const c of list) { const l = out.at(-1); if (l && c.at - l.at < 10) l.all.push(c.text); else out.push({ at: c.at, all: [c.text] }); }
+  if (out.length > 1 && Math.floor(duration) - out.at(-1).at < 10) { const x = out.pop(); out.at(-1).all.push(...x.all); }
+  const split = out.length > 2; return { split, lines: (split ? out.map((c) => ({ at: c.at, text: join(c.all) })) : list).map((c) => `${mark(c.at)} ${c.text}`) };
+}
+export function describe(r) {
+  const names = [...new Map(r.chapters.filter((c) => c.name && c.slug).map((c) => [c.name, c.slug])).entries()];
+  return chaptersOf(r).lines.join("\n") + (names.length ? "\n\nYayıncılar\n" + names.map(([n, s]) => `${n}: https://kick.com/${s}`).join("\n") : "");
+}
+const descBox = () => `<div class="desc" id="desc"><div class="row"><button class="pick grow" id="dopen" aria-expanded="false" aria-controls="dbody">${icon("text")}<span class="grow" style="min-width:0"><b>Açıklama</b></span><span id="darrow">${icon("down")}</span></button><button class="btn" id="dcopy">${icon("copy")} Kopyala</button></div><div class="hide stack" id="dbody" style="gap:10px"><p class="dtext" id="dtext"></p><div class="chips flow"><button class="chip" id="dfull">Klip başlıkları da olsun</button></div><p class="small dim" id="dhint">YouTube'un videoyu bölümlere ayırması için en az 3 bölüm gerekir, her biri de en az 10 saniye olmalı.</p></div></div>`;
+function bindDesc(r) {
+  const paint = () => { $("#dtext").textContent = describe(r); $("#dfull").setAttribute("aria-pressed", titled); $("#dhint").classList.toggle("hide", chaptersOf(r).split); }; paint();
+  $("#dopen").onclick = () => { const on = $("#dbody").classList.toggle("hide"); $("#dopen").setAttribute("aria-expanded", !on); $("#darrow").innerHTML = icon(on ? "down" : "up"); if (!on) $("#desc").scrollIntoView({ block: "nearest", behavior: "smooth" }); };
+  $("#dfull").onclick = () => { titled = !titled; paint(); };
+  $("#dcopy").onclick = () => navigator.clipboard.writeText(describe(r)).then(() => toast("Açıklama kopyalandı"), () => { $("#dbody").classList.remove("hide"); getSelection().selectAllChildren($("#dtext")); toast(document.execCommand("copy") ? "Açıklama kopyalandı" : "Kopyalanamadı. Seçili yazıyı basılı tutup kopyala."); });
 }
 function ytSheet(pid) {
   const id = S.settings.get("yt_client_id")?.value, r = ready.get(pid), p = S.projects.get(pid);
   if (!id) return sheet("YouTube'a yükle", `<p>Doğrudan yükleme henüz açılmadı. İki yol var:</p><button class="btn main wide" data-a="result">${icon("share")} Paylaş ile YouTube uygulamasına gönder</button><p class="small dim">YouTube uygulamasında görünürlüğü “Liste dışı” seç.</p><button class="btn wide" data-a="ytSetup">Doğrudan yüklemeyi aç</button>`);
-  sheet("YouTube'a yükle", `<form id="yu" class="stack"><label class="f">Başlık<input type="text" name="t" required maxlength="100" value="${esc(p.name)}"></label><label class="f">Açıklama<textarea name="d" rows="7" maxlength="4900">${esc(describe(r.chapters))}</textarea></label><p class="small dim">Video senin seçtiğin kanala liste dışı gider: yalnızca bağlantısı olan izler. Kapağı ekleyip yayınlamayı sonra YouTube Studio'dan yaparsın.</p><div id="yp"></div><button class="btn main wide">${icon("yt")} Kanalını seç ve yükle</button></form>`);
+  sheet("YouTube'a yükle", `<form id="yu" class="stack"><label class="f">Başlık<input type="text" name="t" required maxlength="100" value="${esc(p.name)}"></label><label class="f">Açıklama<textarea name="d" rows="7" maxlength="4900">${esc(describe(r))}</textarea></label><p class="small dim">Video senin seçtiğin kanala liste dışı gider: yalnızca bağlantısı olan izler. Kapağı ekleyip yayınlamayı sonra YouTube Studio'dan yaparsın.</p><div id="yp"></div><button class="btn main wide">${icon("yt")} Kanalını seç ve yükle</button></form>`);
   $("#yu").onsubmit = async (e) => {
     e.preventDefault(); const f = e.target, title = f.t.value.trim(), want = "unlisted", bar = $("#yp"), btn = e.submitter; if (!title) return; const rest = awake();
     btn.disabled = true; bar.innerHTML = `<p class="small" style="margin-bottom:6px">Yükleniyor. Bu ekranı açık tut.</p><div class="prog"><i style="--p:0"></i></div>`;
@@ -764,7 +815,8 @@ export const actions = {
   soundTrim: (d) => { const s = snd(); change("sounds", s.id, { [d.f]: Math.round(cutTo(s, d.f, s[d.f] + +d.n) * 100) / 100 }, 250); },
   soundDrop: () => { const s = snd(), t = S.clips.get(s.clip_id)?.title; del("sounds", s.id); step([], [], [["sounds", s]]); note(E.pid, `“${t}” sesini çıkardı`); toast("Ses çıkarıldı", "Geri al", () => { if (!S.sounds.has(s.id)) add("sounds", s); }); },
   select: (d) => { const its = all(), k = its.findIndex((i) => i.id === d.id); if (k < 0) return; E.snd = null; E.lay = null; E.sel = its[k].end || E.sel === d.id ? null : d.id; E.solo = !!E.sel; stop(); show(k, { play: false }); if (E.sel) setTimeout(toPart, 50, "#eitems .item.sel"); },
-  playAll: () => { if (E.playing) return stop(); if (!all().length) return; const its = all(), k = Math.max(0, its.findIndex((i) => i.id === (E.sel || E.want))), i = its[k], t = local(i), same = clipOf(i)?.kind === "image" || E.src === clipOf(i)?.playback; E.solo = !!E.sel; unlock(); began(); show(k, { play: true, at: same && E.want === i?.id && t > 0 && t < span(i) - 0.2 ? t : null }); },
+  big: () => enlarge(), small: () => unbig(),
+  playAll: () => { if (E.big) return bigPlay(); if (E.playing) return stop(); if (!all().length) return; const its = all(), k = Math.max(0, its.findIndex((i) => i.id === (E.sel || E.want))), i = its[k], t = local(i), same = clipOf(i)?.kind === "image" || E.src === clipOf(i)?.playback; E.solo = !!E.sel; unlock(); began(); show(k, { play: true, at: same && E.want === i?.id && t > 0 && t < span(i) - 0.2 ? t : null }); },
   nudge: (d) => setTrim(d.f, cur()[d.f] + +d.n), here: (d) => setTrim(d.f, vid().currentTime),
   full: () => { change("items", E.sel, { start_s: 0, end_s: clipOf(cur()).duration }); },
   split: async () => {
@@ -797,7 +849,8 @@ export const actions = {
     const go = () => { $("#mk").innerHTML = `<div><b>Biçim</b><div class="chips flow" style="margin-top:8px">${FORMATS.map(([v]) => `<button class="chip" data-f="${v}" aria-pressed="${x.format === v}"><i class="shape" style="--r:${ratio(v)}"></i> ${v}</button>`).join("")}</div></div><div><b>Kalite</b><div class="chips flow" style="margin-top:8px">${Object.entries(QUALITIES).map(([k, v]) => `<button class="chip" data-q="${k}" aria-pressed="${q === k}">${v.name} <span class="n">${v.hint}</span></button>`).join("")}</div></div>
       <div>${[["level", "Klip seslerini dengele", "Kısık ve bağıran klipleri yakın seviyeye getirir."], ["fade", "Yumuşak kararma", "Geçiş koyulmayan yerlerde klipler kısa süre kararır."]].map(([k, n, h]) => `<label class="toggle"><span>${n}${h ? `<br><small class="dim">${h}</small>` : ""}</span><input type="checkbox" data-t="${k}" ${x[k] ? "checked" : ""}></label>`).join("")}</div>
       <p class="small dim">${items().length} klip${every.length ? " (" + every.map((i) => i.id).join(" ve ") + " ile)" : ""}, ${time(total(all()))}. Yaklaşık ${mb((total(all()) * QUALITIES[q].bitrate) / 8)}. ${pc ? "Bilgisayara gönderirsen uygulamadan çıkabilirsin, video orada hazırlanıp Drive'a kaydedilir." : "Video bu cihazda hazırlanır, sonra kendiliğinden Drive'a kaydedilir. Uygulamadan çıkarsan durur, dönünce kaldığı yerden sürer."}</p><div class="stick stack" style="gap:8px">${pc ? `<button class="btn main wide" data-send>Bilgisayara gönder</button>` : ""}<div class="two"><button class="btn" data-keep>Yalnızca kaydet</button>${able ? `<button class="btn ${pc ? "" : "main"}" data-go>${pc ? "Burada hazırla" : "Hazırla"}</button>` : ""}</div></div>`; };
-    sheet("Videoyu hazırla", `<div class="stack" id="mk"></div>`); go();
+    sheet("Videoyu hazırla", `<button class="btn wide" id="mwatch">${icon("full")} Önce tam ekranda izle</button><div class="stack" id="mk"></div>`); go();
+    $("#mwatch").onclick = async () => { unlock(); await closeSheet(); enlarge(0); };
     $("#mk").onclick = async (e) => { const f = e.target.closest("[data-f]"), k = e.target.closest("[data-q]"); if (f) x.format = f.dataset.f; else if (k) q = k.dataset.q; else if (e.target.closest("[data-keep]")) { keep(); await closeSheet(); return toast("Ayarlar kaydedildi"); } else if (e.target.closest("[data-go]")) { await keep(); await closeSheet(); return run(E.pid, q); } else if (e.target.closest("[data-send]")) { await keep(); await closeSheet(); return sendJob(E.pid, q); } else return; go(); };
     $("#mk").onchange = (e) => { x[e.target.dataset.t] = e.target.checked; go(); };
   },
