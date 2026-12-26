@@ -40,6 +40,9 @@ function ready4(c, i) {
   return { ...c, name: c.name || streamerName(clip), img: pics.get(url), color: hue(clip) };
 }
 
+// Bu cihazda daha önce hazırlanan videoyu bulur. -> yeni bulunduysa true
+async function recall(id) { if (ready.has(id)) return false; const f = await savedVideo(id + ".mp4"), m = store.get("video-" + id); if (!f || !m || ready.has(id)) return false; ready.set(id, { file: f, url: URL.createObjectURL(f), ...m }); return true; }
+
 export const view = {
   html: (id) => {
     if (E.big) shrink();
@@ -49,7 +52,7 @@ export const view = {
       <div class="row"><button class="play" data-a="playAll" id="eplay" aria-label="Oynat">${icon("play")}</button><input type="range" class="vol" id="eseek" min="0" step="0.1" value="0" aria-label="Videonun neresi"><span class="num grow" id="eclock"></span><button class="btn main" data-a="makeSheet">${icon("film")} Videoyu hazırla</button></div><button class="ico" id="ebigx" data-a="small" aria-label="Tam ekrandan çık">${icon("x")}</button></div><div id="etop"></div><div id="edone" class="stack"></div></div>
       <div><div id="esound"></div><div id="eitems"></div><div id="emore"></div><div id="elog"></div></div></div>`;
   },
-  enter: async (id) => { U.length = 0; setTarget(id); bindFrame(); bindTouch(); bindVideo(); bindDrag(); bindSound(); bindPanel(); bindBig(); if (!ready.has(id)) { const f = await savedVideo(id + ".mp4"), m = store.get("video-" + id); if (f && m) { ready.set(id, { file: f, url: URL.createObjectURL(f), ...m }); render(); } } },
+  enter: async (id) => { U.length = 0; setTarget(id); bindFrame(); bindTouch(); bindVideo(); bindDrag(); bindSound(); bindPanel(); bindBig(); if (await recall(id)) render(); },
   draw,
 };
 
@@ -614,22 +617,42 @@ function bindDesc(r) {
   $("#dfull").onclick = () => { titled = !titled; paint(); };
   $("#dcopy").onclick = () => navigator.clipboard.writeText(describe(r)).then(() => toast("Açıklama kopyalandı"), () => { $("#dbody").classList.remove("hide"); getSelection().selectAllChildren($("#dtext")); toast(document.execCommand("copy") ? "Açıklama kopyalandı" : "Kopyalanamadı. Seçili yazıyı basılı tutup kopyala."); });
 }
-function ytSheet(pid) {
+// Telefonda izin için sayfadan çıkılır. Video bu cihazda ya da Drive'da duruyorsa dönünce kaldığı yerden sürer. -> çıkılamıyorsa false
+async function ytLeave(pid, clientId, title, text, bar) {
+  const busy = () => J.pid || [...K.values()].some((k) => k.part >= 0);
+  if (busy()) bar.innerHTML = `<p class="small">Önce süren video işi bitiyor. Bitince izin sayfası açılacak, bu ekranı açık tut.</p>`;
+  while (busy()) { await new Promise((r) => setTimeout(r, 400)); if (!bar.isConnected) return true; }
+  if (S.renders.get(pid)?.at !== ready.get(pid)?.at && !(await savedVideo(pid + ".mp4"))) return false;
+  const state = "km-" + uid(); store.set("yt", { id: pid, state, title, text, at: Date.now() });
+  if (store.get("yt")?.state !== state) return false;
+  bar.innerHTML = `<p class="small">Google'ın izin sayfası açılıyor…</p>`; addEventListener("pageshow", () => { bar.innerHTML = ""; const b = $("#yu .btn.main"); if (b) b.disabled = false; }, { once: true }); youtube.leave(clientId, state); return true; // izin sayfasından geri tuşuyla dönülürse düğme yine çalışsın
+}
+/** Uygulama açılınca: izin sayfasından dönüldüyse yükleme başlar. */
+export async function ytBack() {
+  const k = store.get("yt"), answer = window.kmBack; delete window.kmBack; if (!k && !answer) return; store.set("yt", null); if (!answer) return; let bad = null;
+  try { youtube.back(answer, k && Date.now() - k.at < 3600000 ? k.state : null); } catch (e) { bad = e; }
+  if (!k || !S.projects.has(k.id)) return bad && oops(bad);
+  await recall(k.id); if (!ready.has(k.id)) await getRender(k.id); if (!ready.has(k.id)) return;
+  ytSheet(k.id, k, !bad); if (bad) oops(bad);
+}
+function ytSheet(pid, was = {}, go = false) {
   const id = S.settings.get("yt_client_id")?.value, r = ready.get(pid), p = S.projects.get(pid);
   if (!id) return sheet("YouTube'a yükle", `<p>Doğrudan yükleme henüz açılmadı. İki yol var:</p><button class="btn main wide" data-a="result">${icon("share")} Paylaş ile YouTube uygulamasına gönder</button><p class="small dim">YouTube uygulamasında görünürlüğü “Liste dışı” seç.</p><button class="btn wide" data-a="ytSetup">Doğrudan yüklemeyi aç</button>`);
-  sheet("YouTube'a yükle", `<form id="yu" class="stack"><label class="f">Başlık<input type="text" name="t" required maxlength="100" value="${esc(p.name)}"></label><label class="f">Açıklama<textarea name="d" rows="7" maxlength="4900">${esc(describe(r))}</textarea></label><p class="small dim">Video senin seçtiğin kanala liste dışı gider: yalnızca bağlantısı olan izler. Kapağı ekleyip yayınlamayı sonra YouTube Studio'dan yaparsın.</p><div id="yp"></div><button class="btn main wide">${icon("yt")} Kanalını seç ve yükle</button></form>`);
+  sheet("YouTube'a yükle", `<form id="yu" class="stack"><label class="f">Başlık<input type="text" name="t" required maxlength="100" value="${esc(was.title ?? p.name)}"></label><label class="f">Açıklama<textarea name="d" rows="7" maxlength="4900">${esc(was.text ?? describe(r))}</textarea></label><p class="small dim">Video senin seçtiğin kanala liste dışı gider: yalnızca bağlantısı olan izler. Kapağı ekleyip yayınlamayı sonra YouTube Studio'dan yaparsın.${youtube.leaves() ? " Google'ın izin sayfası açılır, izin verince buraya dönersin ve yükleme kendiliğinden başlar." : ""}</p><div id="yp"></div><button class="btn main wide">${icon("yt")} Kanalını seç ve yükle</button></form>`);
   $("#yu").onsubmit = async (e) => {
-    e.preventDefault(); const f = e.target, title = f.t.value.trim(), want = "unlisted", bar = $("#yp"), btn = e.submitter; if (!title) return; const rest = awake();
+    e.preventDefault(); const f = e.target, title = f.t.value.trim(), want = "unlisted", bar = $("#yp"), btn = e.submitter || $(".btn.main", f); if (!title || btn.disabled) return; const rest = awake();
     btn.disabled = true; bar.innerHTML = `<p class="small" style="margin-bottom:6px">Yükleniyor. Bu ekranı açık tut.</p><div class="prog"><i style="--p:0"></i></div>`;
     try {
+      if (youtube.leaves() && !youtube.allowed() && (await ytLeave(pid, id, title, f.d.value, bar))) return;
       const v = await youtube.upload({ clientId: id, file: r.file, title, description: f.d.value, privacy: want, onProgress: (x) => { const i = $("i", bar); if (i) i.style.setProperty("--p", x); } });
       await add("videos", { id: uid(), project_id: pid, person_id: S.me, title, at: Date.now(), duration: r.duration, yt_id: v.id, privacy: v.privacy });
       note(pid, "videoyu YouTube'a yükledi");
       const url = "https://youtu.be/" + v.id;
       sheet("YouTube'a yüklendi", `${v.privacy !== want ? `<p class="note warn">YouTube videoyu “${v.privacy === "private" ? "gizli" : esc(v.privacy)}” olarak kaydetti. YouTube Studio'dan değiştirebilirsin.</p>` : `<p>Videon kanalında, liste dışı duruyor. Kapağını ekleyip açıklamasını YouTube Studio'da düzenleyebilir, hazır olunca oradan yayınlayabilirsin.</p>`}<a class="btn main wide" href="https://studio.youtube.com/video/${encodeURIComponent(v.id)}/edit" target="_blank" rel="noopener">${icon("edit")} Kapak ve açıklama ekle</a><p class="code" style="font-size:18px">${esc(url)}</p><button class="btn wide" id="cp2">Bağlantıyı kopyala</button><a class="btn wide" href="${esc(url)}" target="_blank" rel="noopener">YouTube'da aç</a>`);
       $("#cp2").onclick = () => navigator.clipboard.writeText(url).then(() => toast("Kopyalandı"));
-    } catch (err) { oops(err); if (btn.isConnected) { btn.disabled = false; bar.innerHTML = ""; } } finally { rest(); }
+    } catch (err) { if (err.shut && (await ytLeave(pid, id, title, f.d.value, bar))) return; oops(err); if (btn.isConnected) { btn.disabled = false; bar.innerHTML = ""; } } finally { rest(); }
   };
+  if (go) $("#yu").requestSubmit();
 }
 
 const cur = () => S.items.get(E.sel);

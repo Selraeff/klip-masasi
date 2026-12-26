@@ -747,9 +747,9 @@ async function start() {
 }
 // Üyelik kapatılırsa açık ekran da kapanır (veriye erişim zaten o an kesilir).
 setInterval(async () => { if (!S.ready || document.hidden) return; try { if (!(await backend.session()).me) location.reload(); } catch { /* bağlantı yok */ } }, 60000);
-async function begin() { await connect(); shell = ""; render(); editor.begin(); dropOldVideos(); navigator.storage?.persist?.(); }
+async function begin() { await connect(); shell = ""; render(); editor.begin(); editor.ytBack(); dropOldVideos(); navigator.storage?.persist?.(); }
 
 try {
   await start();
-} catch (e) { console.error(e); $("#app").innerHTML = `<div class="empty" style="padding-top:35vh"><b>Açılamadı</b><p>${esc(e.message)}</p><button class="btn main" onclick="location.reload()">Yeniden dene</button></div>`; }
+} catch (e) { console.error(e); if (location.search.includes("arka")) setTimeout(() => location.reload(), 60000); $("#app").innerHTML = `<div class="empty" style="padding-top:35vh"><b>Açılamadı</b><p>${esc(e.message)}</p><button class="btn main" onclick="location.reload()">Yeniden dene</button></div>`; }
 

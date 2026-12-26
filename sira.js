@@ -6,7 +6,9 @@ import { store, uid } from "./ui.js";
 
 export const dev = store.get("dev") || uid(); store.set("dev", dev);
 export const desktop = () => canMake() && matchMedia("(pointer: fine)").matches;
-export const working = () => desktop() && store.get("worker", false);
+/** Bilgisayardaki arka plan programı sayfayı ?arka=1 ile, görünmeden açar */
+export const unseen = new URLSearchParams(location.search).has("arka");
+export const working = () => desktop() && (unseen || store.get("worker", false));
 /** Şu an hazırlamaya açık başka bir bilgisayar var mı */
 export const helper = () => (S.pcs || []).some((d) => d !== dev);
 export const quiet = (j) => j.state === "run" && j.beat < Date.now() - 200000; // cihazından haber gelmeyen iş
@@ -27,7 +29,9 @@ export async function end(id) { if (!mine.delete(id)) return; if (S.jobs.get(id)
 // ---- bilgisayar tarafı ----
 let leader = false, off = null, start = null, busy = () => true, last = 0;
 /** run(iş): işi yapan işlev, idle(): şu an boş mu */
-export function setUp(run, idle) { start = run; busy = () => !idle(); hold(); setInterval(look, 20000); }
+export function setUp(run, idle) { start = run; busy = () => !idle(); hold(); setInterval(look, 20000); if (unseen) setInterval(renew, 1800000); }
+// Görünmeyen sayfayı yenileyen kimse yok: boşken yeni sürüm çıkmışsa kendisi yenilenir
+async function renew() { try { const v = new URL(import.meta.url).searchParams.get("v"), t = await (await fetch("./index.html", { cache: "no-store" })).text(); if (v && t.includes("app.js?v=") && !t.includes("app.js?v=" + v) && !busy()) location.reload(); } catch { /* internet yok */ } }
 export function setWorker(on) { store.set("worker", on); hold(); }
 // Aynı bilgisayarda açık sekmelerden yalnızca biri çalışır; o kapanınca sıradaki devralır. Kilit, tarayıcının sekmeyi uyutmasını da önler.
 function hold() {

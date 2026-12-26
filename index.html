@@ -14,32 +14,32 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700&family=Nunito:wght@600;700;800&display=swap">
-<link rel="stylesheet" href="app.css?v=20261226b">
+<link rel="stylesheet" href="app.css?v=20261226c">
 <!-- v: her yayında değişir; tarayıcıda kalan eski dosyalar yenileriyle karışmasın -->
 <script type="importmap">{"imports":{
-"./app.js":"./app.js?v=20261226b",
-"./altyazi.js":"./altyazi.js?v=20261226b",
-"./arac.js":"./arac.js?v=20261226b",
-"./backend.js":"./backend.js?v=20261226b",
-"./cards.js":"./cards.js?v=20261226b",
-"./config.js":"./config.js?v=20261226b",
-"./discord.js":"./discord.js?v=20261226b",
-"./drive.js":"./drive.js?v=20261226b",
-"./editor.js":"./editor.js?v=20261226b",
-"./gecis.js":"./gecis.js?v=20261226b",
-"./kick.js":"./kick.js?v=20261226b",
-"./katman.js":"./katman.js?v=20261226b",
-"./kutuphane.js":"./kutuphane.js?v=20261226b",
-"./media.js":"./media.js?v=20261226b",
-"./parca.js":"./parca.js?v=20261226b",
-"./player.js":"./player.js?v=20261226b",
-"./sira.js":"./sira.js?v=20261226b",
-"./state.js":"./state.js?v=20261226b",
-"./studio.js":"./studio.js?v=20261226b",
-"./mix.js":"./mix.js?v=20261226b",
-"./ui.js":"./ui.js?v=20261226b",
-"./ust.js":"./ust.js?v=20261226b",
-"./youtube.js":"./youtube.js?v=20261226b",
+"./app.js":"./app.js?v=20261226c",
+"./altyazi.js":"./altyazi.js?v=20261226c",
+"./arac.js":"./arac.js?v=20261226c",
+"./backend.js":"./backend.js?v=20261226c",
+"./cards.js":"./cards.js?v=20261226c",
+"./config.js":"./config.js?v=20261226c",
+"./discord.js":"./discord.js?v=20261226c",
+"./drive.js":"./drive.js?v=20261226c",
+"./editor.js":"./editor.js?v=20261226c",
+"./gecis.js":"./gecis.js?v=20261226c",
+"./kick.js":"./kick.js?v=20261226c",
+"./katman.js":"./katman.js?v=20261226c",
+"./kutuphane.js":"./kutuphane.js?v=20261226c",
+"./media.js":"./media.js?v=20261226c",
+"./parca.js":"./parca.js?v=20261226c",
+"./player.js":"./player.js?v=20261226c",
+"./sira.js":"./sira.js?v=20261226c",
+"./state.js":"./state.js?v=20261226c",
+"./studio.js":"./studio.js?v=20261226c",
+"./mix.js":"./mix.js?v=20261226c",
+"./ui.js":"./ui.js?v=20261226c",
+"./ust.js":"./ust.js?v=20261226c",
+"./youtube.js":"./youtube.js?v=20261226c",
 "mediabunny":"https://cdn.jsdelivr.net/npm/mediabunny@1.66.8/dist/bundles/mediabunny.min.mjs",
 "@mediabunny/aac-encoder":"https://cdn.jsdelivr.net/npm/@mediabunny/aac-encoder@1.66.8/dist/bundles/mediabunny-aac-encoder.min.mjs"}}</script>
 </head>
@@ -48,8 +48,12 @@
 <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript>Bu uygulama için JavaScript açık olmalı.</noscript>
+<script>
+// YouTube izninden dönüş: cevap adresten hemen silinir, kullanıcı projesine döner
+if (/[#&]state=km-/.test(location.hash)) { window.kmBack = location.hash.slice(1); let id = ""; try { id = JSON.parse(localStorage.getItem("km-yt")).id; } catch {} history.replaceState(null, "", location.pathname + location.search + (id ? "#/proje/" + id : "#/projeler")); }
+</script>
 <script type="module">
-import("./app.js").catch((e) => { console.error(e); const p = document.querySelector(".boot"); if (p) p.textContent = e.message?.startsWith("KM:") ? e.message.slice(3) : "Uygulama açılamadı. İnternetini kontrol edip sayfayı yenile; olmazsa Chrome veya Safari'yi güncelle."; });
+import("./app.js").catch((e) => { console.error(e); if (location.search.includes("arka")) setTimeout(() => location.reload(), 60000); const p = document.querySelector(".boot"); if (p) p.textContent = e.message?.startsWith("KM:") ? e.message.slice(3) : "Uygulama açılamadı. İnternetini kontrol edip sayfayı yenile; olmazsa Chrome veya Safari'yi güncelle."; });
 </script>
 </body>
 </html>
