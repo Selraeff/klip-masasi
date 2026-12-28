@@ -373,7 +373,7 @@ function drawProjects() {
   const ps = projects();
   part("projs", ps.length ? `<div class="cards big">${ps.map((p) => {
     const its = projectItems(p.id), here = peopleIn(p.id);
-    return `<a class="box" href="#/proje/${p.id}"><div class="strip">${its.slice(0, 5).map((i) => `<img src="${esc(S.clips.get(i.clip_id)?.thumb)}" alt="" loading="lazy">`).join("")}</div><div class="row"><h3 class="grow">${esc(p.name)}</h3><span class="faces">${here.map((u) => face(S.people.get(u), true)).join("")}</span></div><p class="small dim num">${its.length} klip, ${time(its.length ? total(withEnds(p.id)) : 0)} · ${esc(S.people.get(p.owner)?.name)} · ${ago(p.updated)}</p></a>`; }).join("")}</div>`
+    return `<div class="pj"><a class="box" href="#/proje/${p.id}"><div class="strip">${its.slice(0, 5).map((i) => `<img src="${esc(S.clips.get(i.clip_id)?.thumb)}" alt="" loading="lazy">`).join("")}</div><div class="row"><h3 class="grow">${esc(p.name)}</h3><span class="faces">${here.map((u) => face(S.people.get(u), true)).join("")}</span></div><p class="small dim num">${its.length} klip, ${time(its.length ? total(withEnds(p.id)) : 0)} · ${esc(S.people.get(p.owner)?.name)} · ${ago(p.updated)}</p></a><button class="ico" data-a="askDrop" data-id="${p.id}" aria-label="${esc(p.name)} projesini sil">${icon("x")}</button></div>`; }).join("")}</div>`
     : `<div class="empty">${mascot()}<b>Henüz proje yok</b><p>Proje, kliplerin arka arkaya dizildiği yerdir. Ekipteki herkes aynı projeyi canlı görür ve düzenler.</p><button class="btn main" data-a="createProject">İlk projeyi oluştur</button></div>`);
 }
 
@@ -698,6 +698,7 @@ const actions = {
   },
   dropStreamer: (d) => { const s = S.streamers.get(+d.id); patch("streamers", s.id, { active: false }); V.sts.delete(s.id); toast(`${s.name} takipten çıkarıldı`, "Geri al", () => patch("streamers", s.id, { active: true })); },
   invite: inviteSheet, ytSetup, panelOpen, install: async () => { await installer.prompt(); installer = null; render(); },
+  askDrop: (d) => editor.askDrop(d.id),
   signOut: () => confirmSheet("Çıkılsın mı?", "Kullanıcı adın ve şifrenle yeniden girebilirsin. Projeler ve favoriler silinmez.", "Çık", async () => { await backend.signOut(); location.hash = ""; location.reload(); }),
   ...editor.actions,
 };

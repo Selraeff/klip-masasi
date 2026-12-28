@@ -113,7 +113,7 @@ export async function hide(id) {
 export async function delProject(id) {
   const old = S.projects.get(id);
   S.projects.delete(id); render();
-  try { await backend.dropProject(id); dropLocal("projects", id); sweep(); } catch (e) { S.projects.set(id, old); oops(e); }
+  try { await backend.dropProject(id); dropLocal("projects", id); sweep(); return true; } catch (e) { S.projects.set(id, old); oops(e); }
   render();
 }
 

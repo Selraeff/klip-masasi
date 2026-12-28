@@ -689,6 +689,12 @@ function cardSheet() {
   };
   $("#knames").onclick = () => namesSheet({ [i.id]: draft });
 }
+/** Projeyi silmeden önce sorar: proje menüsü ve Projeler sayfasındaki çarpı */
+export function askDrop(id) {
+  const p = S.projects.get(id); if (!p) return;
+  const inside = peopleIn(id).filter((u) => u !== S.me).map((u) => S.people.get(u)?.name).filter(Boolean), owner = p.owner !== S.me && S.people.get(p.owner)?.name;
+  confirmSheet("Proje silinsin mi?", `${inside.length ? `Şu an ${inside.join(", ")} bu projede çalışıyor. ` : ""}“${p.name}” ${owner ? `projesini ${owner} oluşturdu. Proje ` : ""}herkes için silinir. Drive'daki videosu ve yalnızca bu projede kullanılan kendi medyan da kalıcı olarak silinir. Bu geri alınamaz. Kick klipleri, favoriler ve YouTube'a yüklenen videolar durur.`, "Projeyi sil", async () => { if (location.hash.includes(id)) location.hash = "#/projeler"; if (await delProject(id)) toast(`“${p.name}” silindi`); });
+}
 // ---- hangi kliplerin başında isim çıksın ----
 const named = (pid = E.pid) => projectItems(pid).filter((i) => clipOf(i) && !isMedia(clipOf(i)));
 const nameState = () => new Map(named().map((i) => [i.id, cardOf(S.projects.get(E.pid), i).on]));
@@ -925,7 +931,7 @@ export const actions = {
     const p = S.projects.get(E.pid);
     sheet(p.name, `<button class="btn wide" id="pc">${icon("copy")} Projenin kopyasını çıkar</button><button class="btn bad wide" id="pd">${icon("trash")} Projeyi sil</button>`);
     $("#pc").onclick = async () => { const its = projectItems(p.id); await closeSheet(); const heard = vals("sounds").filter((s) => s.project_id === p.id), tops = vals("layers").filter((l) => l.project_id === p.id), q = await newProject(p.name + " kopya"); if (!q) return; if (its.length) await backend.insert("items", its.map((i) => ({ ...i, id: uid(), project_id: q.id }))); patch("projects", q.id, { format: p.format, card: p.card, fade: p.fade, level: p.level, intro: p.intro || null, outro: p.outro || null, intro_ses: p.intro_ses || null, outro_ses: p.outro_ses || null, ses: p.ses || null, trans: p.trans || null }); if (heard.length) await backend.insert("sounds", heard.map((s) => ({ ...s, id: uid(), project_id: q.id }))); if (tops.length) await backend.insert("layers", tops.map((l) => ({ ...l, id: uid(), project_id: q.id }))); location.hash = "#/proje/" + q.id; };
-    $("#pd").onclick = () => confirmSheet("Proje silinsin mi?", `“${p.name}” herkes için silinir. Drive'daki videosu ve yalnızca bu projede kullanılan kendi medyan da kalıcı olarak silinir. Bu geri alınamaz. Kick klipleri ve favoriler durur.`, "Projeyi sil", () => { location.hash = "#/projeler"; delProject(p.id); });
+    $("#pd").onclick = () => askDrop(p.id);
   },
   makeSheet: (d) => {
     const p = () => S.projects.get(E.pid); if (!items().length) return toast("Önce projeye klip ekle."); if (J.pid) return toast("Şu an bir video hazırlanıyor.");
