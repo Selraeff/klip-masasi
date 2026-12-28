@@ -10,7 +10,7 @@ import { active, room, squeezed } from "./katman.js";
 import { addMedia, addSound, asPlaylist, openMedia } from "./media.js";
 import * as mixer from "./mix.js";
 import { Cancelled, QUALITIES, ZOOM, canMake, fetchVideo, makeVideo, savedVideo } from "./studio.js";
-import { $, ago, closeSheet, esc, face, icon, mb, oops, sheet, store, time, toast, uid } from "./ui.js";
+import { $, ago, closeSheet, esc, face, icon, mb, oops, sheet, sheetOpen, store, time, toast, uid } from "./ui.js";
 import { attach } from "./player.js";
 import { bindPanel, bindTouch, closeLayers, drawLayers, hushLayers, laneLayers, layerActions, layerChips, layerPanel, paintPresets, syncLayers, unlockLayers } from "./ust.js";
 import * as queue from "./sira.js";
@@ -78,7 +78,7 @@ function draw(id) {
   if (!E.playing && !E.big) $("#eclock").innerHTML = `<b class="big" style="font-size:20px">${time(sum)}</b><br><span class="small dim">${its.length} parça</span>`;
   const cap = (id) => every.filter((i) => i.id === id).map(capRow).join(""), top = cap("intro"), tail = cap("outro");
   const joint = (id) => { const k = every.findIndex((i) => i.id === id); return k > 0 ? jointRow(id, joinOf(p, every, k)) : ""; };
-  part("eitems", top + (its.length ? its.map((i, k) => joint(i.id) + row(i, k, its.length)).join("") + joint("outro") + tail + `<a class="btn wide" style="margin-top:12px" href="#/klipler">${icon("plus")} Klip ekle</a><button class="btn wide" style="margin-top:8px" data-a="addMedia">${icon("pic")} Kendi videonu veya görselini ekle</button><button class="btn wide" style="margin-top:8px" data-a="addSound">${icon("note")} Ses dosyası ekle</button><button class="btn wide" style="margin-top:4px;background:none" data-a="addLink">${icon("link")} Kick bağlantısıyla ekle</button>`
+  part("eitems", namesRow(p) + top + (its.length ? its.map((i, k) => joint(i.id) + row(i, k, its.length)).join("") + joint("outro") + tail + `<a class="btn wide" style="margin-top:12px" href="#/klipler">${icon("plus")} Klip ekle</a><button class="btn wide" style="margin-top:8px" data-a="addMedia">${icon("pic")} Kendi videonu veya görselini ekle</button><button class="btn wide" style="margin-top:8px" data-a="addSound">${icon("note")} Ses dosyası ekle</button><button class="btn wide" style="margin-top:4px;background:none" data-a="addLink">${icon("link")} Kick bağlantısıyla ekle</button>`
     : `<div class="empty"><b>Projede klip yok</b><p>Kliplerdeki artıya dokun, buraya sırayla dizilsinler.</p><a class="btn main" href="#/klipler">Klip seç</a><button class="btn" data-a="addMedia">Kendi videonu veya görselini ekle</button><button class="btn" data-a="addLink">Kick bağlantısıyla ekle</button></div>` + tail));
   for (const [q, x] of slid) { const el = x && $(q); if (el) el.scrollLeft = x; }
   part("emore", `<button class="btn wide" style="margin-top:4px;background:none" data-a="moreTools" aria-expanded="${E.more}">${icon(E.more ? "up" : "down")} Gelişmiş seçenekler</button>${E.more ? `<div class="stack" style="gap:8px;margin-top:4px">${Object.keys(ENDS).map((k) => { const c = endClip(p, k); return `<button class="pick" data-a="endSheet" data-n="${k}">${c ? `<img class="mini" src="${esc(c.thumb)}" alt="">` : icon("film")}<span class="grow" style="min-width:0"><b>${ENDS[k]} değiştir</b><br><span class="small dim cut" style="display:block">${p[k] ? "Bu projeye özel: " + esc(c?.title) : c ? "Ortak " + k : "Seçilmedi"}</span></span>${icon("right")}</button>`; }).join("")}${Object.keys(ENDS).map((k) => { const s = endSound(p, k); return `<button class="pick" data-a="endSound" data-n="${k}"><span class="badge">${icon("note")}</span><span class="grow" style="min-width:0"><b>${ENDS[k]} sesi</b><br><span class="small dim cut" style="display:block">${p[k + "_ses"] ? "Bu projeye özel: " + esc(s?.clip.title) : p.ses?.[k]?.off ? "Bu projede ek ses yok" : s ? "Ortak ses: " + esc(s.clip.title) : "Ek ses seçilmedi"}</span></span>${icon("right")}</button>`; }).join("")}</div>` : ""}`);
@@ -140,7 +140,7 @@ function panel(i, c, k, n) {
     renk: () => `<div class="looks">${LOOKS.map(([v, t]) => `<button data-a="look" data-v="${v}" aria-pressed="${(fx.co || "") === v}"><img src="${esc(c.thumb)}" alt="" style="filter:${cssFilter({ co: v }) || "none"}">${t}</button>`).join("")}</div>${slide("br", "Parlaklık", fx.br ?? 1, 0.4, 1.8, 0.02)}${slide("ct", "Kontrast", fx.ct ?? 1, 0.4, 1.8, 0.02)}${slide("st", "Canlılık", fx.st ?? 1, 0, 2.5, 0.05)}${share("renk")}`,
     not: () => `<label class="f">Ekip için not<input type="text" data-text="note" maxlength="200" value="${esc(i.note)}" placeholder="Örneğin: sonunu biraz kıs"></label>`,
   };
-  return `<div class="panel"><div class="tools" id="etools">${tools.map(([v, t, ic]) => act("tool", t, ic, v === tool, `data-n="${v}"`)).join("")}<i></i>${voice ? act("freeze", "Dondur", "ice") + act("reverse", "Ters", "back", !!fx.rv) + act("splitSound", "Sesini ayıkla", "note") : ""}${fx.fz ? "" : act("lift", "Üste bindir", "over")}${act("cardSheet", own ? "Başlık" : "İsim kartı", "text", !!cardOf(S.projects.get(E.pid), i).on)}${act("twin", "Kopyala", "copy")}${k ? act("move", "Öne al", "up", null, `data-n="-1"`) : ""}${k < n - 1 ? act("move", "Arkaya al", "down", null, `data-n="1"`) : ""}${act("drop", "Çıkar", "trash")}</div>${body[tool]()}</div>`;
+  return `<div class="panel"><div class="tools" id="etools">${tools.map(([v, t, ic]) => act("tool", t, ic, v === tool, `data-n="${v}"`)).join("")}<i></i>${voice ? act("freeze", "Dondur", "ice") + act("reverse", "Ters", "back", !!fx.rv) + act("splitSound", "Sesini ayıkla", "note") : ""}${fx.fz ? "" : act("lift", "Üste bindir", "over")}${act("cardSheet", own ? "Başlık" : "İsim", "text", !!cardOf(S.projects.get(E.pid), i).on)}${act("twin", "Kopyala", "copy")}${k ? act("move", "Öne al", "up", null, `data-n="-1"`) : ""}${k < n - 1 ? act("move", "Arkaya al", "down", null, `data-n="1"`) : ""}${act("drop", "Çıkar", "trash")}</div>${body[tool]()}</div>`;
 }
 
 // ---- sesler: görüntünün altındaki şerit ve seçilen sesin ayarları ----
@@ -660,12 +660,12 @@ function cardSheet() {
   const i = cur(), clip = clipOf(i), own = isMedia(clip), proj = () => S.projects.get(E.pid), was = JSON.stringify(i.card || {}); let draft = { ...(i.card || {}) }; // Kaydet'e basılana kadar yalnızca burada durur
   const c = () => cardOf(proj(), { ...i, card: draft }), save = (p) => { draft = { ...draft, ...p }; };
   stop();
-  sheet(own ? "Başlık yazısı" : "İsim kartı", `<label class="toggle"><span><b>${own ? "Üstünde yazı göster" : "Bu klibin başında göster"}</b><br><small class="dim">${own ? "Aşağıya yazdığın metin seçtiğin tasarımla çıkar." : "Klibin başını kırpsan da kart yeni başlangıçta çıkar."}</small></span><input type="checkbox" id="kon"></label>
+  sheet(own ? "Başlık yazısı" : "Bu klibin ismi", `<label class="toggle"><span><b>${own ? "Üstünde yazı göster" : "Bu klibin başında göster"}</b><br><small class="dim">${own ? "Aşağıya yazdığın metin seçtiğin tasarımla çıkar." : "Klibin başını kırpsan da kart yeni başlangıçta çıkar."}</small></span><input type="checkbox" id="kon"></label>
     <div class="stack" id="kbody"><div class="tpls">${TEMPLATES.map(([k, n]) => `<button data-tpl="${k}"><canvas width="320" height="180"></canvas>${n}</button>`).join("")}</div>
     <div><b>Ne kadar kalsın?</b><div class="chips flow" style="margin-top:8px">${SECS.map(([v, n]) => `<button class="chip" data-secs="${v}">${n}</button>`).join("")}</div></div>
     <label class="f">${own ? "Yazı" : "Ad"}<input type="text" data-k="name" maxlength="40" placeholder="${own ? "Örneğin: Haftanın en iyileri" : esc(streamerName(clip))}"></label><label class="f">Altına küçük yazı<input type="text" data-k="sub" maxlength="50" placeholder="İstersen yaz, örneğin: Komik anlar"></label>
-    <label class="toggle ${own ? "hide" : ""}"><span>Kanal logosunu göster</span><input type="checkbox" id="klogo"></label></div>
-    <button class="btn wide ${own ? "hide" : ""}" id="kall">Bu görünümü bütün kliplere uygula</button><div class="two stick"><button class="btn" data-close>Vazgeç</button><button class="btn main" id="kok">Kaydet</button></div>`);
+    <label class="toggle ${own ? "hide" : ""}"><span>Kanal logosunu göster</span><input type="checkbox" id="klogo"></label><button class="btn wide ${own ? "hide" : ""}" id="kall">Bu tasarımı bütün kliplere uygula</button></div>
+    <button class="btn wide ${own ? "hide" : ""}" id="knames">${icon("text")} Diğer kliplerde aç ya da kapat</button><div class="two stick"><button class="btn" data-close>Vazgeç</button><button class="btn main" id="kok">Kaydet</button></div>`);
   $("#kok").onclick = async () => { if (JSON.stringify(draft) !== was) patch("items", i.id, { card: draft }); await closeSheet(); };
   const box = $("#sheet .sh"), thumb = new Image(); thumb.src = clip.thumb || "";
   const sync = () => { const k = c(); $("#kon").checked = k.on; $("#klogo").checked = k.logo; $("#kbody").classList.toggle("hide", !k.on); box.querySelectorAll("[data-tpl]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.tpl === k.tpl)); box.querySelectorAll("[data-secs]").forEach((b) => b.setAttribute("aria-pressed", +b.dataset.secs === k.secs)); box.querySelectorAll("[data-k]").forEach((x) => { if (document.activeElement !== x) x.value = k[x.dataset.k]; }); };
@@ -683,10 +683,74 @@ function cardSheet() {
   box.addEventListener("input", (e) => { const k = e.target.dataset.k; if (k) save({ [k]: e.target.value.trim() }); });
   $("#kon").onchange = (e) => { save({ on: e.target.checked }); sync(); }; $("#klogo").onchange = (e) => save({ logo: e.target.checked });
   $("#kall").onclick = async () => {
-    const { on, tpl, secs, logo: lg } = c(); // ad ve alt yazı klibe özel kalır
-    patch("projects", E.pid, { card: { on, tpl, secs, logo: lg } });
-    for (const x of items()) if ((x.card || x.id === i.id) && !isMedia(clipOf(x))) { const { name, sub } = x.id === i.id ? draft : x.card; patch("items", x.id, { card: name || sub ? { name: name || "", sub: sub || "" } : null }); }
-    note(E.pid, on ? `bütün kliplere “${TEMPLATES.find((x) => x[0] === tpl)[1]}” isim kartını uyguladı` : "isim kartlarını kapattı"); toast("Bütün kliplere uygulandı"); await closeSheet();
+    const { tpl, secs, logo } = c(), on = nameState(); on.set(i.id, c().on); // ad, alt yazı ve açık/kapalı seçimi klibe özel kalır
+    setNames({ def: cardOf(proj()).on, on, look: { tpl, secs, logo }, seed: { [i.id]: draft } });
+    note(E.pid, `bütün kliplere “${TEMPLATES.find((x) => x[0] === tpl)[1]}” isim tasarımını uyguladı`); toast("Tasarım bütün kliplere uygulandı"); await closeSheet();
+  };
+  $("#knames").onclick = () => namesSheet({ [i.id]: draft });
+}
+// ---- hangi kliplerin başında isim çıksın ----
+const named = (pid = E.pid) => projectItems(pid).filter((i) => clipOf(i) && !isMedia(clipOf(i)));
+const nameState = () => new Map(named().map((i) => [i.id, cardOf(S.projects.get(E.pid), i).on]));
+function namesRow(p) {
+  const its = named(p.id), n = its.filter((i) => cardOf(p, i).on).length; if (!its.length) return "";
+  return `<button class="pick names" data-a="namesSheet"><span class="badge">${icon("text")}</span><span class="grow" style="min-width:0"><b>Klip başındaki isimler</b><br><span class="small dim">${n === its.length ? "Bütün kliplerde çıkıyor" : n ? `${n} klipte çıkıyor, ${its.length - n} klipte kapalı` : "Hiçbir klipte çıkmıyor"}</span></span>${icon("right")}</button>`;
+}
+/** def: sonradan eklenen klipler, on: klip -> açık mı, look: bütün kliplerin tasarımı (değişmediyse yok), seed: kaydedilmemiş klip ayarı */
+function setNames({ def, on, look = null, seed = {} }) {
+  const p = S.projects.get(E.pid), { tpl, secs, logo } = { ...cardOf(p), ...look }, card = { on: def, tpl, secs, logo }, list = [], same = (a, b) => JSON.stringify(tidy(a || {})) === JSON.stringify(tidy(b || {}));
+  if (!same(card, p.card)) list.push(["projects", p.id, { card }]);
+  for (const x of items()) {
+    const old = seed[x.id] || x.card || {}, own = isMedia(clipOf(x)), n = Object.fromEntries(Object.entries(old).filter(([k, v]) => (k === "name" || k === "sub" ? v : k !== "on" && (own || !look))));
+    const want = own ? (n.name || n.sub || "on" in old ? cardOf(p, x).on : def) : on.get(x.id) ?? def; // kendi medyanın başlığı bu ekrandan etkilenmez
+    if (want !== def) n.on = want;
+    if (!same(n, x.card)) list.push(["items", x.id, { card: Object.keys(n).length ? n : null }]);
+  }
+  return changeAll(list);
+}
+/** back: "Videoyu hazırla" penceresinden açıldıysa kapanınca oraya döner */
+function namesSheet(seed = {}, back = null) {
+  const its = named(), p = S.projects.get(E.pid); if (!its.length) return toast("Önce projeye klip ekle."); stop();
+  const on = nameState(), first = cardOf(p), look = { tpl: first.tpl, secs: first.secs, logo: first.logo }; let def = first.on, styled = false, open = false, some = false; // some: "Bazılarında" seçildi. Kaydet'e basılana kadar yalnızca burada durur
+  for (const [id, d] of Object.entries(seed)) if ("on" in d) on.set(id, d.on);
+  const was = JSON.stringify([...on]), count = () => [...on.values()].filter(Boolean).length, mode = () => (count() === its.length ? "hep" : count() ? "sec" : "hic");
+  sheet("Klip başındaki isimler", `<p class="dim">Yayıncının adı ve logosu, klibi başlarken böyle görünür. Hangi kliplerde çıksın?</p>
+    <div class="tri" role="group" aria-label="Hangi kliplerde çıksın">${[["hep", "Hepsinde"], ["sec", "Bazılarında"], ["hic", "Hiçbirinde"]].map(([k, n]) => `<button data-m="${k}">${n}</button>`).join("")}</div>
+    <canvas class="nview" width="640" height="360" aria-hidden="true"></canvas>
+    <div id="nlist">${its.map((i) => { const c = clipOf(i), k = items().findIndex((x) => x.id === i.id); return `<label class="toggle nrow"><img class="mini" src="${esc(c.thumb)}" alt="" loading="lazy"><span style="min-width:0"><b class="cut" style="display:block">${k + 1}. ${esc(i.card?.name || streamerName(c))}</b><small class="dim cut" style="display:block">${esc(c.title)}</small></span><input type="checkbox" data-n="${i.id}" ${on.get(i.id) ? "checked" : ""}></label>`; }).join("")}</div>
+    <p class="small dim" id="nnew"></p>
+    <div id="nlook"><button class="btn wide" id="nopen">${icon("edit")} Tasarımı değiştir</button><div class="stack hide" id="nbody"><div class="tpls dense">${TEMPLATES.map(([k, n]) => `<button data-tpl="${k}"><canvas width="320" height="180"></canvas>${n}</button>`).join("")}</div>
+      <div><b>Ne kadar kalsın?</b><div class="chips flow" style="margin-top:8px">${SECS.map(([v, n]) => `<button class="chip" data-secs="${v}">${n}</button>`).join("")}</div></div><label class="toggle"><span>Kanal logosunu göster</span><input type="checkbox" id="nlogo"></label></div></div>
+    <div class="two stick"><button class="btn" data-close>Vazgeç</button><button class="btn main" id="nok">Kaydet</button></div>`, { closed: back && (() => setTimeout(() => { if (E.pid === p.id && location.hash.includes(p.id) && !sheetOpen()) back(); })) });
+  const box = $("#sheet .sh"), view = $(".nview", box), pic = new Image(); let shown = null;
+  const sample = () => its.find((i) => on.get(i.id)) || its[0];
+  const sync = () => {
+    const m = some ? "sec" : mode(); box.querySelectorAll("[data-m]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.m === m)); box.querySelectorAll("[data-n]").forEach((x) => (x.checked = on.get(x.dataset.n)));
+    $("#nnew").textContent = `Sonradan eklediğin kliplerde isim ${def ? "çıkar" : "çıkmaz"}.`; $("#nlook").classList.toggle("hide", !count()); $("#nbody").classList.toggle("hide", !open); $("#nopen").classList.toggle("hide", open);
+    box.querySelectorAll("[data-tpl]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.tpl === look.tpl)); box.querySelectorAll("[data-secs]").forEach((b) => b.setAttribute("aria-pressed", +b.dataset.secs === look.secs)); $("#nlogo").checked = look.logo;
+    const i = sample(); if (shown !== i.id) { shown = i.id; pic.src = clipOf(i).thumb || ""; }
+  };
+  const t0 = performance.now(), calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const paint = (cv, k, t, zoom) => { const g = cv.getContext("2d"), w = cv.width, h = cv.height; g.fillStyle = "#4a2538"; g.fillRect(0, 0, w, h); if (pic.naturalWidth) { const z = Math.max(w / pic.naturalWidth, h / pic.naturalHeight), a = pic.naturalWidth * z, b = pic.naturalHeight * z; g.drawImage(pic, (w - a) / 2, (h - b) / 2, a, b); } if (!k) return; g.save(); if (zoom > 1 && k.tpl !== "perde") { g.translate(0, h); g.scale(zoom, zoom); g.translate(0, -h); } drawCard(g, w, h, k, t, 2.8); g.restore(); };
+  const loop = (now) => {
+    if (!box.isConnected) return;
+    const i = sample(), t = calm ? 1 : ((now - t0) / 1000) % 3.2, own = seed[i.id] || i.card || {}, k = { ...ready4({ ...cardOf(p, { card: own }), ...(styled ? look : {}) }, i), secs: 2.8 };
+    paint(view, count() ? k : null, t, 1.35); if (open) box.querySelectorAll("[data-tpl]").forEach((b) => paint(b.firstElementChild, { ...k, ...look, secs: 2.8, tpl: b.dataset.tpl }, t, 1.7));
+    requestAnimationFrame(loop);
+  };
+  sync(); requestAnimationFrame(loop);
+  const every = (v) => { def = v; for (const i of its) on.set(i.id, v); };
+  box.addEventListener("click", (e) => {
+    const m = e.target.closest("[data-m]")?.dataset.m, a = e.target.closest("[data-tpl]"), b = e.target.closest("[data-secs]");
+    if (m === "sec") { some = true; sync(); if (mode() !== "sec") toast("Aşağıdaki listeden istediğin klipleri aç ya da kapat."); $("#nlist").scrollIntoView({ block: "nearest", behavior: calm ? "auto" : "smooth" }); return; }
+    if (m) { some = false; every(m === "hep"); } else if (a) { look.tpl = a.dataset.tpl; styled = true; } else if (b) { look.secs = +b.dataset.secs; styled = true; } else if (e.target.closest("#nopen")) open = true; else return;
+    sync();
+  });
+  box.addEventListener("change", (e) => { const id = e.target.dataset.n; if (id) on.set(id, e.target.checked); else if (e.target.id === "nlogo") { look.logo = e.target.checked; styled = true; } else return; sync(); });
+  $("#nok").onclick = async () => {
+    const m = mode(), moved = JSON.stringify([...on]) !== was || def !== first.on; setNames({ def, on, look: styled ? look : null, seed });
+    if (moved || styled) { note(E.pid, !moved ? "klip başındaki isimlerin tasarımını değiştirdi" : m === "hep" ? "isimleri bütün kliplerde açtı" : m === "hic" ? "isimleri bütün kliplerde kapattı" : `isimleri ${count()} klipte açık bıraktı`); toast(m === "hep" ? "İsimler bütün kliplerde çıkacak" : m === "hic" ? "İsimler hiçbir klipte çıkmayacak" : `İsimler ${count()} klipte çıkacak`); }
+    await closeSheet();
   };
 }
 // ---- iki klip arasındaki geçiş ----
@@ -830,7 +894,7 @@ export const actions = {
     else { const nx = after(i), rest = { ...i, id: uid(), ...(rv ? { end_s: t } : { start_s: t }), card: { ...i.card, on: false }, trans: none, pos: nx, added_by: S.me }; ice.pos = (i.pos + nx) / 2; newer.push(rest.id); if (!(await add("items", rest)) || !(await add("items", ice))) return; patch("items", i.id, rv ? { start_s: t } : { end_s: t }); }
     step([i], newer); note(E.pid, `“${c.title}” klibinde bir kareyi dondurdu`); E.sel = ice.id; E.tool = "kes"; E.solo = true; show(all().findIndex((x) => x.id === ice.id), { play: false }); toast("Kare donduruldu. Ne kadar kalacağını aşağıdan ayarla."); setTimeout(toPart, 50, "#eitems .item.sel");
   },
-  cardSheet, joinSheet: (d) => joinSheet(d.id),
+  cardSheet, namesSheet: () => namesSheet(), joinSheet: (d) => joinSheet(d.id),
   moreTools: () => { E.more = !E.more; render(); }, endSheet: (d) => endSheet(d.n), endSound: (d) => endSoundSheet(d.n), addSound: () => soundSheet(),
   sound: (d) => { stop(); E.sel = null; E.lay = null; E.snd = E.snd === d.id ? null : d.id; render(); if (E.snd) setTimeout(toPart, 50, "#esound"); },
   soundAt: (d) => soundMove(mixOf(E.pid).find((m) => m.id === E.snd).at + +d.n), soundHere: () => soundMove(head(), 0),
@@ -863,16 +927,17 @@ export const actions = {
     $("#pc").onclick = async () => { const its = projectItems(p.id); await closeSheet(); const heard = vals("sounds").filter((s) => s.project_id === p.id), tops = vals("layers").filter((l) => l.project_id === p.id), q = await newProject(p.name + " kopya"); if (!q) return; if (its.length) await backend.insert("items", its.map((i) => ({ ...i, id: uid(), project_id: q.id }))); patch("projects", q.id, { format: p.format, card: p.card, fade: p.fade, level: p.level, intro: p.intro || null, outro: p.outro || null, intro_ses: p.intro_ses || null, outro_ses: p.outro_ses || null, ses: p.ses || null, trans: p.trans || null }); if (heard.length) await backend.insert("sounds", heard.map((s) => ({ ...s, id: uid(), project_id: q.id }))); if (tops.length) await backend.insert("layers", tops.map((l) => ({ ...l, id: uid(), project_id: q.id }))); location.hash = "#/proje/" + q.id; };
     $("#pd").onclick = () => confirmSheet("Proje silinsin mi?", `“${p.name}” herkes için silinir. Drive'daki videosu ve yalnızca bu projede kullanılan kendi medyan da kalıcı olarak silinir. Bu geri alınamaz. Kick klipleri ve favoriler durur.`, "Projeyi sil", () => { location.hash = "#/projeler"; delProject(p.id); });
   },
-  makeSheet: () => {
+  makeSheet: (d) => {
     const p = () => S.projects.get(E.pid); if (!items().length) return toast("Önce projeye klip ekle."); if (J.pid) return toast("Şu an bir video hazırlanıyor.");
     const pc = queue.helper(), able = canMake(); if (!able && !pc) return toast("Bu tarayıcı video hazırlayamıyor. Güncel Chrome veya Safari ile dene.");
     const every = all().filter((i) => i.end);
-    let q = store.get("quality", matchMedia("(pointer: coarse)").matches ? "hizli" : "iyi");
-    const x = { format: p().format, level: p().level, fade: p().fade }, keep = () => { store.set("quality", q); return patch("projects", E.pid, { ...x }); }; // düğmeye basılana kadar kaydedilmez
+    let q = d?.kept?.q || store.get("quality", matchMedia("(pointer: coarse)").matches ? "hizli" : "iyi");
+    const x = d?.kept?.x || { format: p().format, level: p().level, fade: p().fade }, keep = () => { store.set("quality", q); return patch("projects", E.pid, { ...x }); }; // düğmeye basılana kadar kaydedilmez
     const go = () => { $("#mk").innerHTML = `<div><b>Biçim</b><div class="chips flow" style="margin-top:8px">${FORMATS.map(([v]) => `<button class="chip" data-f="${v}" aria-pressed="${x.format === v}"><i class="shape" style="--r:${ratio(v)}"></i> ${v}</button>`).join("")}</div></div><div><b>Kalite</b><div class="chips flow" style="margin-top:8px">${Object.entries(QUALITIES).map(([k, v]) => `<button class="chip" data-q="${k}" aria-pressed="${q === k}">${v.name} <span class="n">${v.hint}</span></button>`).join("")}</div></div>
       <div>${[["level", "Klip seslerini dengele", "Kısık ve bağıran klipleri yakın seviyeye getirir."], ["fade", "Yumuşak kararma", "Geçiş koyulmayan yerlerde klipler kısa süre kararır."]].map(([k, n, h]) => `<label class="toggle"><span>${n}${h ? `<br><small class="dim">${h}</small>` : ""}</span><input type="checkbox" data-t="${k}" ${x[k] ? "checked" : ""}></label>`).join("")}</div>
       <p class="small dim">${items().length} klip${every.length ? " (" + every.map((i) => i.id).join(" ve ") + " ile)" : ""}, ${time(total(all()))}. Yaklaşık ${mb((total(all()) * QUALITIES[q].bitrate) / 8)}. ${pc ? "Bilgisayara gönderirsen uygulamadan çıkabilirsin, video orada hazırlanıp Drive'a kaydedilir." : "Video bu cihazda hazırlanır, sonra kendiliğinden Drive'a kaydedilir. Uygulamadan çıkarsan durur, dönünce kaldığı yerden sürer."}</p><div class="stick stack" style="gap:8px">${pc ? `<button class="btn main wide" data-send>Bilgisayara gönder</button>` : ""}<div class="two"><button class="btn" data-keep>Yalnızca kaydet</button>${able ? `<button class="btn ${pc ? "" : "main"}" data-go>${pc ? "Burada hazırla" : "Hazırla"}</button>` : ""}</div></div>`; };
-    sheet("Videoyu hazırla", `<button class="btn wide" id="mwatch">${icon("full")} Önce tam ekranda izle</button><div class="stack" id="mk"></div>`); go();
+    sheet("Videoyu hazırla", `<button class="btn wide" id="mwatch">${icon("full")} Önce tam ekranda izle</button>${namesRow(p())}<div class="stack" id="mk"></div>`); go();
+    $("#sheet .names")?.addEventListener("click", (e) => { e.stopPropagation(); namesSheet({}, () => actions.makeSheet({ kept: { x, q } })); }); // seçilen biçim ve kalite dönünce dursun
     $("#mwatch").onclick = async () => { unlock(); await closeSheet(); enlarge(0); };
     $("#mk").onclick = async (e) => { const f = e.target.closest("[data-f]"), k = e.target.closest("[data-q]"); if (f) x.format = f.dataset.f; else if (k) q = k.dataset.q; else if (e.target.closest("[data-keep]")) { keep(); await closeSheet(); return toast("Ayarlar kaydedildi"); } else if (e.target.closest("[data-go]")) { await keep(); await closeSheet(); return run(E.pid, q); } else if (e.target.closest("[data-send]")) { await keep(); await closeSheet(); return sendJob(E.pid, q); } else return; go(); };
     $("#mk").onchange = (e) => { x[e.target.dataset.t] = e.target.checked; go(); };
