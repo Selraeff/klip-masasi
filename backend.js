@@ -1,11 +1,12 @@
 // Veri katmanı. Uygulamanın geri kalanı Supabase mi yerel mi olduğunu bilmez.
 import { makeKick } from "./kick.js";
 import { makeDiscord } from "./discord.js";
+import { makeVod } from "./yayin.js";
 
 const config = (await import("./config.js")).default;
 export const isLocal = config.mode === "yerel";
 // Yanıtsız kalan istek (telefon uyudu, internet değişti) sonsuza kadar beklenmesin; süre dolunca hata sayılır ve yeniden denenir.
-const limitOf = (u) => (/\/rest\/v1\/|\/yerel\/db$/.test(u) ? 20000 : /\/(functions\/v1|yerel)\/(kick|discord)$/.test(u) ? 50000 : 0);
+const limitOf = (u) => (/\/rest\/v1\/|\/yerel\/db$/.test(u) ? 20000 : /\/(functions\/v1|yerel)\/(kick|discord|yayin)$/.test(u) ? 50000 : 0);
 const steady = async (read) => { for (let i = 0; ; i++) try { return await read(); } catch (e) { if (i > 1) throw e; await new Promise((ok) => setTimeout(ok, 700)); } }; // yalnızca okumalar tekrarlanır
 async function patient(input, init = {}) {
   const ms = limitOf(String(input?.url || input)); if (!ms) return fetch(input, init);
@@ -43,6 +44,7 @@ async function localBackend() {
     saveName: async (id, patch) => { if (!(await db("streamers", "list", { where: [["id", "eq", id]] }))[0]?.rp_lock) await db("streamers", "update", { id, patch }); },
     saveClips: (rows) => db("clips", "upsert", { rows }), saveFetches: (rows) => db("fetches", "upsert", { rows }), saveStreamer: (row) => db("streamers", "ignore", { rows: [row] }),
   }), kick = fresh();
+  const vod = makeVod((url) => post("kick", { url, text: true }), { saveStreamer: (row) => db("streamers", "ignore", { rows: [row] }), saveClips: (rows) => db("clips", "upsert", { rows }) });
   const discord = makeDiscord((path) => post("discord", { path }), {
     conf: async () => (await db("discord_auth", "list"))[0], saveConf: async (patch) => db("discord_auth", "upsert", { rows: [{ token: null, guild_id: null, ...(await db("discord_auth", "list"))[0], ...patch, id: "1" }] }),
     rooms: () => db("rooms", "list"), addRoom: (row) => db("rooms", "upsert", { rows: [row] }), dropRoom: (id) => db("rooms", "delete", { id }),
@@ -71,6 +73,7 @@ async function localBackend() {
     remove: (t, id) => db(t, "delete", { id }),
     kick: (action, args) => (action === "profile" || (action === "sync" && args.streamers.length <= 12) ? fresh() : kick)[action](args), // supabase/index.ts ile aynı
     discord: (action, args = {}) => discord[action](args),
+    vod: (action, args) => vod[action](args),
     speechOn: async () => false, // deneme modunda servis yok
     speech: async () => { throw new Error("Deneme modunda altyazı yalnızca bilgisayarda çıkar."); },
     async live(onChange, onReset, presence) {
@@ -151,6 +154,7 @@ async function supabaseBackend() {
     async remove(t, id) { ok(await sb.from(t).delete().eq("id", id)); },
     kick: (action, args) => call("kick", action, args, "Klip sunucusuna ulaşılamadı."),
     discord: (action, args) => call("discord", action, args, "Discord bağlantısına ulaşılamadı."),
+    vod: (action, args) => call("yayin", action, args, "Yayın sunucusuna ulaşılamadı. İnternetini kontrol et."),
     speechOn: async () => (await call("yazi", "state", {}, "Altyazı servisine ulaşılamadı.")).on,
     speech: (sound, signal) => ask("yazi", { body: sound, headers: { "Content-Type": "audio/wav" }, signal }, "Altyazı servisine ulaşılamadı. İnternetini kontrol edip yeniden dene."),
     async live(onChange, onReset, onPresence) {

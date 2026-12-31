@@ -5,6 +5,8 @@ import { SECS, TEMPLATES, cardOf, drawCard, fontReady, hueOf, logo } from "./car
 import { S, add, addClips, del, delProject, endClip, endSound, isMedia, joinOf, mixOf, needClips, newProject, note, ownVolume, layersOf, patch, peopleIn, projectItems, render, roomLabel, setTarget, span, streamerName, total, vals, withEnds } from "./state.js";
 import { backend } from "./backend.js";
 import { auth, fileUrl, keep, sweep } from "./drive.js";
+import { linkSheet } from "./baglanti.js";
+import { edges } from "./yayin.js";
 import { JOINS, drawJoin, joinTimes } from "./gecis.js";
 import { active, room, squeezed } from "./katman.js";
 import { addMedia, addSound, asPlaylist, openMedia } from "./media.js";
@@ -78,8 +80,8 @@ function draw(id) {
   if (!E.playing && !E.big) $("#eclock").innerHTML = `<b class="big" style="font-size:20px">${time(sum)}</b><br><span class="small dim">${its.length} parça</span>`;
   const cap = (id) => every.filter((i) => i.id === id).map(capRow).join(""), top = cap("intro"), tail = cap("outro");
   const joint = (id) => { const k = every.findIndex((i) => i.id === id); return k > 0 ? jointRow(id, joinOf(p, every, k)) : ""; };
-  part("eitems", namesRow(p) + top + (its.length ? its.map((i, k) => joint(i.id) + row(i, k, its.length)).join("") + joint("outro") + tail + `<a class="btn wide" style="margin-top:12px" href="#/klipler">${icon("plus")} Klip ekle</a><button class="btn wide" style="margin-top:8px" data-a="addMedia">${icon("pic")} Kendi videonu veya görselini ekle</button><button class="btn wide" style="margin-top:8px" data-a="addSound">${icon("note")} Ses dosyası ekle</button><button class="btn wide" style="margin-top:4px;background:none" data-a="addLink">${icon("link")} Kick bağlantısıyla ekle</button>`
-    : `<div class="empty"><b>Projede klip yok</b><p>Kliplerdeki artıya dokun, buraya sırayla dizilsinler.</p><a class="btn main" href="#/klipler">Klip seç</a><button class="btn" data-a="addMedia">Kendi videonu veya görselini ekle</button><button class="btn" data-a="addLink">Kick bağlantısıyla ekle</button></div>` + tail));
+  part("eitems", namesRow(p) + top + (its.length ? its.map((i, k) => joint(i.id) + row(i, k, its.length)).join("") + joint("outro") + tail + `<a class="btn wide" style="margin-top:12px" href="#/klipler">${icon("plus")} Klip ekle</a><button class="btn wide" style="margin-top:8px" data-a="addMedia">${icon("pic")} Kendi videonu veya görselini ekle</button><button class="btn wide" style="margin-top:8px" data-a="addSound">${icon("note")} Ses dosyası ekle</button><button class="btn wide" style="margin-top:4px;background:none" data-a="addLink">${icon("link")} Bağlantıyla ekle (Kick, YouTube)</button>`
+    : `<div class="empty"><b>Projede klip yok</b><p>Kliplerdeki artıya dokun, buraya sırayla dizilsinler.</p><a class="btn main" href="#/klipler">Klip seç</a><button class="btn" data-a="addMedia">Kendi videonu veya görselini ekle</button><button class="btn" data-a="addLink">Bağlantıyla ekle (Kick, YouTube)</button></div>` + tail));
   for (const [q, x] of slid) { const el = x && $(q); if (el) el.scrollLeft = x; }
   part("emore", `<button class="btn wide" style="margin-top:4px;background:none" data-a="moreTools" aria-expanded="${E.more}">${icon(E.more ? "up" : "down")} Gelişmiş seçenekler</button>${E.more ? `<div class="stack" style="gap:8px;margin-top:4px">${Object.keys(ENDS).map((k) => { const c = endClip(p, k); return `<button class="pick" data-a="endSheet" data-n="${k}">${c ? `<img class="mini" src="${esc(c.thumb)}" alt="">` : icon("film")}<span class="grow" style="min-width:0"><b>${ENDS[k]} değiştir</b><br><span class="small dim cut" style="display:block">${p[k] ? "Bu projeye özel: " + esc(c?.title) : c ? "Ortak " + k : "Seçilmedi"}</span></span>${icon("right")}</button>`; }).join("")}${Object.keys(ENDS).map((k) => { const s = endSound(p, k); return `<button class="pick" data-a="endSound" data-n="${k}"><span class="badge">${icon("note")}</span><span class="grow" style="min-width:0"><b>${ENDS[k]} sesi</b><br><span class="small dim cut" style="display:block">${p[k + "_ses"] ? "Bu projeye özel: " + esc(s?.clip.title) : p.ses?.[k]?.off ? "Bu projede ek ses yok" : s ? "Ortak ses: " + esc(s.clip.title) : "Ek ses seçilmedi"}</span></span>${icon("right")}</button>`; }).join("")}</div>` : ""}`);
   const r = ready.get(id), vids = vals("videos").filter((v) => v.project_id === id).sort((a, b) => b.at - a.at), P = { unlisted: "Liste dışı", private: "Gizli", public: "Herkese açık" };
@@ -96,7 +98,7 @@ const joinName = (j) => JOINS.find((x) => x[0] === j.k)?.[1] || "Geçiş";
 const jointRow = (id, j) => `<div class="joint"><button class="${j ? "on" : ""}" data-a="joinSheet" data-id="${id}">${icon(j ? "trans" : "plus")} ${j ? `${joinName(j)} <span class="num">${secs(j.s)}</span>` : "Geçiş"}</button></div>`;
 const capRow = (i) => `<button class="cap" data-a="select" data-id="${i.id}"><img class="mini" src="${esc(clipOf(i).thumb)}" alt=""><span style="min-width:0"><b>${ENDS[i.id]}</b><br><span class="small dim num">${S.projects.get(E.pid)?.[i.id] ? "Bu projeye özel" : "Her projede"} · ${time(span(i))}</span></span></button>`;
 function row(i, k, n) {
-  const c = clipOf(i), open = i.id === E.sel, fx = i.fx || {}, cut = c && c.kind !== "image" && !fx.fz && (i.start_s > 0.05 || i.end_s < c.duration - 0.05);
+  const c = clipOf(i), open = i.id === E.sel, fx = i.fx || {}, cut = c && c.kind !== "image" && !fx.fz && (i.start_s > edges(c)[0] + 0.05 || i.end_s < edges(c)[1] - 0.05);
   return `<div class="item ${open ? "sel" : ""}" data-item="${i.id}" style="--c:${hue(c)}"><div class="line"><span class="grip" aria-hidden="true">${icon("grip")}</span><button class="open" data-a="select" data-id="${i.id}" aria-expanded="${open}"><span class="pic"><img src="${esc(c?.thumb)}" alt="" loading="lazy"><span>${k + 1}</span></span><span style="min-width:0"><b class="cut" style="display:block">${esc(c?.title || "Klip yükleniyor")}</b><span class="small dim cut num" style="display:block">${esc(streamerName(c))}${c?.source ? " · #" + esc(roomLabel(c.source)) : ""} · ${time(span(i))}${cut ? " kısaltıldı" : ""}${fx.fz ? " · donmuş kare" : ""}${fx.sp ? " · " + times(fx.sp) : ""}${fx.rv ? " · ters" : ""}${i.volume !== 1 ? ` · ses %${Math.round(i.volume * 100)}` : ""}</span>${i.note ? `<span class="small cut" style="display:block">${esc(i.note)}</span>` : ""}</span></button></div>${open && c ? panel(i, c, k, n) : ""}</div>`;
 }
 export const secs = (v) => String(Math.round(v * 10) / 10).replace(".", ",") + " sn", times = (v) => String(Math.round(v * 100) / 100).replace(".", ",") + "×";
@@ -924,8 +926,8 @@ export const actions = {
   replay: () => { const k = all().findIndex((i) => i.id === E.sel); if (k < 0) return; E.solo = true; unlock(); began(); show(k, { play: true }); },
   addMedia: () => mediaSheet(),
   addLink: () => {
-    sheet("Kick bağlantısıyla ekle", `<form id="al" class="stack"><input type="text" name="u" placeholder="https://kick.com/…/clips/clip_…" aria-label="Klip bağlantısı" autocomplete="off" required><button class="btn main wide">Ekle</button></form>`);
-    $("#al").onsubmit = async (e) => { e.preventDefault(); const b = e.submitter; b.disabled = true; try { const c = await backend.kick("clip", { url: e.target.u.value }); S.clips.set(c.id, c); if (!S.streamers.has(c.streamer_id)) for (const s of await backend.list("streamers", [["id", "eq", c.streamer_id]])) S.streamers.set(s.id, s); await addClips(E.pid, [c.id]); await closeSheet(); } catch (err) { oops(err); b.disabled = false; } };
+    const pid = E.pid; stop();
+    linkSheet({ pid, done: async (c, open) => { if ((await addClips(pid, [c.id])) && open && E.pid === pid) { show(all().findIndex((i) => i.id === items().at(-1)?.id), { play: false }); toast("Sona eklendi. Tutup istediğin yere taşı."); } } });
   },
   projectMenu: () => {
     const p = S.projects.get(E.pid);

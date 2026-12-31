@@ -2,6 +2,7 @@
 import { backend, TABLES } from "./backend.js";
 import { span } from "./arac.js";
 import { sweep } from "./drive.js";
+import { edges } from "./yayin.js";
 import { oops, store, uid } from "./ui.js";
 
 export { span };
@@ -137,6 +138,8 @@ export const activeStreamers = () => vals("streamers").filter((s) => s.active).s
 export const liveFav = (f) => !f.expires || f.expires > Date.now();
 export const listFavs = (id) => vals("favs").filter((f) => f.list_id === id && liveFav(f) && S.clips.has(f.clip_id) && !S.hidden.has(f.clip_id));
 export const clipFavs = (cid) => vals("favs").filter((f) => f.clip_id === cid && liveFav(f));
+/** Klibin gösterilecek süresi (yayından alınan bölümde iki uçtaki pay sayılmaz) */
+export const lengthOf = (c) => { const [a, b] = edges(c); return b - a; };
 export const projectItems = (pid) => vals("items").filter((i) => i.project_id === pid).sort((a, b) => a.pos - b.pos || (a.id < b.id ? -1 : 1));
 /** Projenin introsu ya da outrosu: projeye özel seçilmişse o, yoksa yönetim panelindeki ortak olan. Projenin parçalarına yazılmaz. */
 export const endClip = (p, which) => S.clips.get(p?.[which] || S.ends.get(which)?.clip_id);
@@ -201,7 +204,7 @@ export async function newProject(name, clipIds = [], pack = null) {
 export async function addClips(pid, ids) {
   await needClips(ids);
   let pos = projectItems(pid).at(-1)?.pos ?? 0;
-  const rows = ids.map((id) => S.clips.get(id)).filter((c) => c?.duration > 0).map((c) => ({ id: uid(), project_id: pid, clip_id: c.id, pos: ++pos, start_s: 0, end_s: c.kind === "image" ? 5 : c.duration, volume: 1, note: "", card: isMedia(c) ? { on: false } : null, zoom: c.kind === "image", added_by: S.me }));
+  const rows = ids.map((id) => S.clips.get(id)).filter((c) => c?.duration > 0).map((c) => ({ id: uid(), project_id: pid, clip_id: c.id, pos: ++pos, start_s: edges(c)[0], end_s: c.kind === "image" ? 5 : edges(c)[1], volume: 1, note: "", card: isMedia(c) ? { on: false } : null, zoom: c.kind === "image", added_by: S.me }));
   if (!rows.length) return 0;
   rows.forEach((r) => S.items.set(r.id, r)); render();
   try { await backend.insert("items", rows); } catch (e) { rows.forEach((r) => S.items.delete(r.id)); render(); oops(e); return 0; }

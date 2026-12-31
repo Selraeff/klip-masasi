@@ -92,15 +92,18 @@ async function convert(M, file, info, onProgress, soft = false) {
   try {
     const track = await settle(input.getPrimaryVideoTrack());
     if (!track || !(await track.canDecode())) throw new Undecoded("biçim");
-    const first = await input.getFirstTimestamp(), dur = (await input.computeDuration()) - first;
+    // info.from, info.to: dosyanın yalnızca bu aralığı alınır
+    const zero = await input.getFirstTimestamp(), all = (await input.computeDuration()) - zero, ranged = info.to > 0, lo = ranged ? info.from : 0, first = zero + lo, dur = (ranged ? Math.min(info.to, all) : all) - lo;
+    if (ranged && lo >= all) throw new Error("Aralık bu videonun dışında kalıyor.");
     if (dur < 0.5) throw short();
+    const bytes = ranged ? (file.size * dur) / all : file.size;
     const s = await settle(new M.VideoSampleSink(track, how).getSample(first + Math.min(1, dur / 3))), thumb = s ? shrink(s, s.displayWidth, s.displayHeight, 360, 0.72).url() : "";
     s?.close();
-    const w = await track.getDisplayWidth(), h = await track.getDisplayHeight(), { rate, size, even } = aim(file, dur, w, h);
-    const redo = soft || (await track.getCodec()) !== "avc" || file.size > Math.max(46e6, size * 1.3) || Math.min(w, h) > 1080 || (await track.hasHighDynamicRange());
+    const w = await track.getDisplayWidth(), h = await track.getDisplayHeight(), { rate, size, even } = aim({ size: bytes }, dur, w, h);
+    const redo = soft || ranged || (await track.getCodec()) !== "avc" || file.size > Math.max(46e6, size * 1.3) || Math.min(w, h) > 1080 || (await track.hasHighDynamicRange());
     return await keep({ clip: info.id, name: info.title + ".mp4", type: "video/mp4", size: redo ? size : file.size }, async (out, id) => {
       const up = relay(out);
-      const conv = await settle(M.Conversion.init({ input, output: muxer(M, up), tracks: "primary",
+      const conv = await settle(M.Conversion.init({ input, output: muxer(M, up), tracks: "primary", ...(ranged && { trim: { start: first, end: first + dur } }),
         video: redo ? { codec: "avc", width: even(w), height: even(h), fit: "fill", quality: new M.Quality({ bitrate: rate }), keyFrameInterval: 2, forceTranscode: true, ...how } : { codec: "avc" },
         audio: redo ? { codec: "aac", quality: new M.Quality({ bitrate: 128000 }) } : { codec: "aac" } }));
       if (!conv.isValid || conv.discardedTracks.some((d) => d.track.isVideoTrack())) throw new Undecoded("dönüştürme");
@@ -125,6 +128,7 @@ async function replay(M, file, info, onProgress) {
     const dur = el.duration, w = el.videoWidth, h = el.videoHeight, FPS = 30;
     if (!w || !Number.isFinite(dur) || dur > 300) throw new Undecoded("süre ya da görüntü");
     if (dur < 0.5) throw short();
+    if (info.to > 0) throw new Undecoded("aralık"); // bu yol yalnızca bütün dosyayı alır
     const input = new M.Input({ formats: M.ALL_FORMATS, source: new M.BlobSource(file) }), voiced = await input.getPrimaryAudioTrack().catch(() => null); input.dispose();
     const sound = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(await file.arrayBuffer()).catch((e) => { if (voiced) throw new Undecoded(e.message); return null; });
     const { rate, size, even } = aim(file, dur, w, h), cv = document.createElement("canvas"), g = cv.getContext("2d", { alpha: false }), count = Math.max(1, Math.floor(dur * FPS));

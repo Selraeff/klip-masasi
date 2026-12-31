@@ -6,6 +6,7 @@ import { active, drawLayer, fontFor, room, squeezed } from "./katman.js";
 import { drawCard, fontReady } from "./cards.js";
 import { drawJoin, joinTimes } from "./gecis.js";
 import { dropOldParts, parts } from "./parca.js";
+import { cutOf, inside } from "./yayin.js";
 
 const RATE = 48000;
 export const ZOOM = 0.12; // görselin ekranda kaldığı sürede büyüme payı
@@ -53,6 +54,8 @@ export function parsePlaylist(text, base) {
   return segs;
 }
 
+// Yayından alınan bölümde yalnızca o aralığın parçaları; süreler bölümün başından sayılır.
+const only = (segs, url) => { const k = cutOf(url); return k ? segs.filter((s) => inside(s.at, s.dur, k)).map((s) => ({ ...s, at: s.at - k.from })) : segs; };
 async function playlist(url, short, signal) {
   const text = await (await grab(url, { signal })).text();
   const lines = text.split(/\r?\n/), variants = [];
@@ -61,10 +64,10 @@ async function playlist(url, short, signal) {
     const res = l.match(/RESOLUTION=(\d+)x(\d+)/), next = lines.slice(i + 1).find((x) => x && !x.startsWith("#"));
     if (next) variants.push({ url: new URL(next, url).href, size: res ? Math.min(+res[1], +res[2]) : 0, bw: +(l.match(/BANDWIDTH=(\d+)/)?.[1] || 0) });
   });
-  if (!variants.length) return parsePlaylist(text, url);
+  if (!variants.length) return only(parsePlaylist(text, url), url);
   variants.sort((a, b) => a.bw - b.bw);
   const pick = variants.find((v) => v.size >= short) || variants.at(-1);
-  return parsePlaylist(await (await grab(pick.url, { signal })).text(), pick.url);
+  return only(parsePlaylist(await (await grab(pick.url, { signal })).text(), pick.url), url);
 }
 
 // Yalnızca kesilen aralığa denk gelen parçaları indirir (telefon kotasını korur).

@@ -1,7 +1,20 @@
 // Kick klipleri HLS biçiminde. Safari kendisi oynatır; diğerlerinde hls.js kullanılır.
 const URL_HLS = "https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.light.min.mjs";
+import { cutOf, levels, part } from "./yayin.js";
 const native = (v) => /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent) && !!v.canPlayType("application/vnd.apple.mpegurl");
 let lib = null;
+// Yayından alınan bölüm: yayının listesi okunur, yalnızca o aralığın parçaları kalır.
+const cuts = new Map();
+const readList = async (u) => { const r = await fetch(u, { signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error("liste " + r.status); return r.text(); };
+const blobOf = (t) => URL.createObjectURL(new Blob([t], { type: "application/vnd.apple.mpegurl" }));
+function clipped(url, k) {
+  if (!cuts.has(url)) cuts.set(url, (async () => {
+    const src = url.split("#")[0], text = await readList(src), all = levels(text, src); if (!all.length) return part(text, src, k);
+    const lists = await Promise.all(all.map(async (l) => `${l.info}\n${blobOf(part(await readList(l.url), l.url, k))}`));
+    return `#EXTM3U\n#EXT-X-VERSION:3\n${lists.join("\n")}\n`;
+  })().catch((e) => { cuts.delete(url); throw e; }));
+  return cuts.get(url);
+}
 const players = new WeakMap(), guards = new WeakMap();
 
 /** Telefonda bir parçanın isteği takılırsa görüntü donar ve elle ileri geri sarana kadar öyle kalırdı.
@@ -32,7 +45,8 @@ const nudge = (v) => { v.currentTime = Math.max(0, Math.min(v.currentTime + 0.05
 export async function attach(video, url, onError = () => {}, own = null) {
   detach(video);
   video.dataset.src = url; video.onerror = null;
-  if (native(video) && !own) {
+  const cut = own ? null : cutOf(url);
+  if (native(video) && !own && !cut) {
     video.onerror = onError; video.src = url;
     // Video asla baştan açılmaz: önce dürtülür, yetmezse biraz geri gidip sarılan yere dönülür.
     let goal = null;
@@ -48,9 +62,10 @@ export async function attach(video, url, onError = () => {}, own = null) {
   try {
     const Hls = (await (lib ||= import(URL_HLS))).default;
     if (video.dataset.src !== url || !video.isConnected) return; // bu arada başka klibe geçildi
+    if (cut) { own = { text: await clipped(url, cut) }; if (video.dataset.src !== url || !video.isConnected) return; }
     if (!Hls.isSupported()) { if (own) return onError(); video.onerror = onError; video.src = url; return; }
-    const policy = structuredClone(Hls.DefaultConfig.fragLoadPolicy); policy.default.maxTimeToFirstByteMs = own ? 10000 : 5000;
-    const h = new Hls({ maxBufferLength: 30, backBufferLength: 60, fragLoadPolicy: policy, ...(own && { xhrSetup: async (x, to) => { if (to.startsWith("blob:")) return; const h = await own.auth(); if (!x.readyState) x.open("GET", to, true); for (const k in h) x.setRequestHeader(k, h[k]); } }) });
+    const policy = structuredClone(Hls.DefaultConfig.fragLoadPolicy); policy.default.maxTimeToFirstByteMs = own?.auth ? 10000 : 5000;
+    const h = new Hls({ maxBufferLength: 30, backBufferLength: 60, fragLoadPolicy: policy, ...(own?.auth && { xhrSetup: async (x, to) => { if (to.startsWith("blob:")) return; const h = await own.auth(); if (!x.readyState) x.open("GET", to, true); for (const k in h) x.setRequestHeader(k, h[k]); } }) });
     players.set(video, h);
     let healed = false, frag = null, done = 0, lost = 0;
     h.on(Hls.Events.FRAG_LOADING, (_, e) => { frag = e.frag; });
@@ -61,8 +76,8 @@ export async function attach(video, url, onError = () => {}, own = null) {
       else if (e.type === Hls.ErrorTypes.NETWORK_ERROR && e.frag && lost++ < 3) setTimeout(() => { if (players.get(video) === h) h.startLoad(video.currentTime); }, 1000 * lost); // internet kısa süre gitti
       else { detach(video); onError(); }
     });
-    h.loadSource(own ? URL.createObjectURL(new Blob([own.text], { type: "application/vnd.apple.mpegurl" })) : url); h.attachMedia(video);
-    guard(video, own ? 9000 : 3000, () => done + (frag?.stats.loaded || 0), () => { if (inBuffer(video)) nudge(video); else if (h.levels.length) { h.stopLoad(); h.startLoad(video.currentTime); } });
+    h.loadSource(own ? blobOf(own.text) : url); h.attachMedia(video);
+    guard(video, own?.auth ? 9000 : 3000, () => done + (frag?.stats.loaded || 0), () => { if (inBuffer(video)) nudge(video); else if (h.levels.length) { h.stopLoad(); h.startLoad(video.currentTime); } });
   } catch { lib = null; onError(); }
 }
 export function detach(video) { if (!video) return; guards.get(video)?.(); guards.delete(video); players.get(video)?.destroy(); players.delete(video); }
