@@ -1,17 +1,14 @@
 // Bağlantıyla ekleme: Kick klibi olduğu gibi, Kick yayını seçilen aralığıyla, YouTube videosu ise elindeki dosyasından seçilen aralıkla eklenir.
 import { S } from "./state.js";
 import { backend } from "./backend.js";
+import { boxes, ranger, words } from "./kirp.js";
 import { addMedia } from "./media.js";
 import { attach, detach } from "./player.js";
 import { vodLink } from "./yayin.js";
 import { $, closeSheet, esc, icon, oops, sheet, uid } from "./ui.js";
 
-const UNITS = [["sa", 3600], ["dk", 60], ["sn", 1]];
-export const words = (s) => { s = Math.round(s); return UNITS.map(([u, k]) => { const n = Math.floor(s / k); s -= n * k; return n ? `${n} ${u}` : ""; }).filter(Boolean).join(" ") || "0 sn"; };
 const isYt = (t) => /(^|[/.\s])(youtube\.com|youtu\.be)\//i.test(t);
 const ytAt = (t) => { const m = t.match(/[?&#](?:t|start)=(?:(\d+)h)?(?:(\d+)m)?(\d+)?s?/i); return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0; };
-
-const boxes = (k, label) => `<div class="tm" data-t="${k}"><b>${label}</b><div>${UNITS.map(([u]) => `<label><input type="text" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="0" aria-label="${label}, ${{ sa: "saat", dk: "dakika", sn: "saniye" }[u]}"><span>${u}</span></label>`).join("")}</div><button type="button" class="chip" data-now="${k}">Şu anki yer</button></div>`;
 
 /** pid: hangi projeye; yoksa yalnızca klip olarak kaydedilir. done(clip) eklenince çağrılır. */
 export function linkSheet({ pid = null, done }) {
@@ -20,10 +17,7 @@ export function linkSheet({ pid = null, done }) {
   sheet("Bağlantıyla ekle", `<form id="al" class="stack"><input type="text" name="u" inputmode="url" placeholder="Bağlantıyı buraya yapıştır" aria-label="Klip, yayın ya da video bağlantısı" autocomplete="off" required>
     <p class="small dim" id="lhint">Kick klibi, Kick yayın kaydı ya da YouTube videosu olabilir. Yayında ve videoda hangi aralığın ekleneceğini sen seçersin.</p><div id="lbox" class="stack"></div><button class="btn main wide" id="lgo">Devam</button></form>`, { closed: () => { look++; stopAll(); } });
   const form = $("#al"), box = $("#lbox"), go = $("#lgo"), hint = $("#lhint");
-  const video = () => box.querySelector("video"), fields = (k) => [...box.querySelectorAll(`[data-t="${k}"] input`)];
-  const read = (k) => fields(k).reduce((s, el, i) => s + (parseInt(el.value, 10) || 0) * UNITS[i][1], 0);
-  const write = (k, s) => { s = Math.max(0, Math.floor(s)); const f = fields(k); UNITS.forEach(([, n], i) => { const x = Math.floor(s / n); s -= x * n; f[i].value = x || (i === 2 ? "0" : ""); }); };
-  const typed = (k) => fields(k).some((el) => el.value.trim());
+  const video = () => box.querySelector("video"), { read, write, typed, tidy } = ranger(box);
   const most = () => info?.duration || (Number.isFinite(video()?.duration) ? video().duration : 0);
   const wrong = () => {
     const a = read("from"), b = read("to"), d = most();
@@ -71,10 +65,7 @@ export function linkSheet({ pid = null, done }) {
   }
 
   box.addEventListener("input", (e) => {
-    const el = e.target; if (!el.closest(".tm")) return;
-    const k = el.closest(".tm").dataset.t, whole = el.value.trim().match(/^(?:(\d+)[:.])?(\d+)[:.](\d+)$/); // "1:23:45" tek kutuya yapıştırılabilir
-    if (whole) write(k, (+whole[1] || 0) * 3600 + +whole[2] * 60 + +whole[3]); else { const n = el.value.replace(/[^\d:.]/g, ""); if (n !== el.value) el.value = n; }
-    show();
+    if (tidy(e.target)) show();
   });
   box.addEventListener("change", (e) => { const t = e.target.closest(".tm"), v = video(); if (t && v?.readyState) { const s = read(t.dataset.t); if (s < (v.duration || 0)) v.currentTime = s; } });
   box.onclick = (e) => { const b = e.target.closest("[data-now]"), v = video(); if (!b) return; if (!v?.readyState) return oops(new Error(mode === "yt" ? "Önce video dosyasını seç." : "Yayın daha açılmadı.")); write(b.dataset.now, b.dataset.now === "to" ? Math.ceil(v.currentTime) : v.currentTime); show(); };

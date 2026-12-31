@@ -75,7 +75,7 @@ async function video(file, info, onProgress) {
   if (!(await M.canEncodeAudio("aac"))) (await import("@mediabunny/aac-encoder")).registerAacEncoder();
   try {
     for (const make of [convert, (...x) => convert(...x, true), replay]) try { return await make(M, file, info, onProgress); } catch (e) { if (!(e instanceof Undecoded)) throw e; console.warn("video açılamadı, başka yol deneniyor:", e.message); }
-    throw new Error(`“${file.name}” bu cihazda açılamadı. MP4 olarak kaydedip dene ya da videoyu çektiğin telefondan ekle.`);
+    throw new Error(`“${file.name}” bu cihazda ${info.to > 0 ? "kırpılamadı" : "açılamadı"}. MP4 olarak kaydedip dene ya da videoyu çektiğin telefondan ekle.`);
   } finally { rest(); }
 }
 // Boyuta ve süreye göre hedef: k küçültme payı, rate saniyedeki bit. Küçük ya da zaten sıkışık video gereksiz yere büyümesin.
@@ -179,9 +179,10 @@ export async function addSound(file, info, onProgress = () => {}) {
   return keep({ clip: info.id, name: info.title + ".m4a", type: "audio/mp4", size: blob.size, onSent: (n) => onProgress(0.5 + (0.5 * n) / blob.size) }, async (out, id) => { await out.push(blob); return { ...info, kind: "audio", playback: "d-" + id, duration, thumb: "" }; });
 }
 
-/** Hazırlar, yükler ve kaydeder. info: {id, title, creator} -> clips satırı */
+export const isFilm = (file) => file.type.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv)$/i.test(file.name);
+/** Hazırlar, yükler ve kaydeder. info: {id, title, creator, from, to} -> clips satırı */
 export function addMedia(file, info, onProgress = () => {}) {
-  if (file.type.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv)$/i.test(file.name)) return video(file, info, onProgress);
+  if (isFilm(file)) return video(file, info, onProgress);
   if (file.type.startsWith("image/") || /\.(jpe?g|png|webp|gif|heic|avif)$/i.test(file.name)) return image(file, info);
   throw new Error("Yalnızca video veya görsel eklenebilir.");
 }
