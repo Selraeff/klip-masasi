@@ -719,7 +719,7 @@ document.addEventListener("error", (e) => { if (e.target.tagName === "IMG") e.ta
 addEventListener("hashchange", () => render());
 
 // ---- giriş ----
-const enterFrame = (html) => { $("#app").innerHTML = `<div class="enter"><header class="hero"><h1>Klip<br>Masası</h1>${mascot()}</header>${html}</div>`; };
+const enterFrame = (html) => { $("#app").innerHTML = `<div class="enter"><header class="hero"><h1>Klip <br>Masası</h1>${mascot()}</header>${html}</div>`; };
 function enterScreen(joining = false) {
   enterFrame(`<form id="en"><div class="chips flow" style="justify-content:center"><button type="button" class="chip" data-m="0" aria-pressed="${!joining}">Giriş yap</button><button type="button" class="chip" data-m="1" aria-pressed="${joining}">Üye ol</button></div>
     <label class="f">Kullanıcı adı<input type="text" name="username" required minlength="2" maxlength="24" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
