@@ -192,9 +192,13 @@ export function note(pid, text) {
   backend.upsert("activity", { id: uid(), project_id: pid, person_id: S.me, text, at: Date.now() }).catch(() => {});
   patch("projects", pid, { updated: Date.now() });
 }
+// Kişinin yeni projelerinde klip başındaki isimlerin tasarımı, boyutu ve yeri. Ekranlarında "Yeni projelerim de böyle başlasın" açıkken kaydedilir.
+const habitId = () => "isim:" + S.me;
+export const nameHabit = () => { try { const { tpl, secs, logo, size, x, y } = JSON.parse(S.settings.get(habitId()).value); return JSON.parse(JSON.stringify({ tpl, secs, logo, size, x, y })); } catch { return null; } };
+export const saveNameHabit = (card) => add("settings", { id: habitId(), value: JSON.stringify(card) });
 // pack: kütüphaneden seçilen intro ve outro. Kendi introsu varken ortak introya eklenen ses çalmaz.
 export async function newProject(name, clipIds = [], pack = null) {
-  const now = Date.now(), p = { id: uid(), name: name.trim().slice(0, 80) || "Yeni proje", owner: S.me, created: now, updated: now, format: "16:9", card: null, fade: false, level: true };
+  const now = Date.now(), p = { id: uid(), name: name.trim().slice(0, 80) || "Yeni proje", owner: S.me, created: now, updated: now, format: "16:9", card: nameHabit(), fade: false, level: true };
   if (pack) { const own = ["intro", "outro"].filter((k) => pack[k] && S.clips.has(pack[k])); for (const k of own) p[k] = pack[k]; if (own.length) p.ses = Object.fromEntries(own.map((k) => [k, { off: true }])); }
   if (!(await add("projects", p))) return null;
   setTarget(p.id);
