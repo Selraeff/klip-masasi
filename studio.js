@@ -71,7 +71,7 @@ async function playlist(url, short, signal) {
 }
 
 // Yalnızca kesilen aralığa denk gelen parçaları indirir (telefon kotasını korur).
-async function download(clip, start, end, short, signal) {
+async function download(clip, start, end, short, signal, tick) {
   if (clip.parts) { // kendi videon: başlık + yalnızca gereken parçalar; zaman damgaları videonun başına göredir
     const need = clip.parts.filter((p) => p.at + p.dur > start - 0.1 && p.at < end + 0.1), blobs = [];
     for (const p of [clip.init, { url: need[0].url, from: need[0].from, to: need.at(-1).to }]) blobs.push(await (await grab(p.url, { signal, headers: { ...(await clip.auth()), Range: `bytes=${p.from}-${p.to - 1}` } })).blob());
@@ -92,7 +92,7 @@ async function download(clip, start, end, short, signal) {
     const r = await grab(j.url, { signal, headers: j.from === undefined ? {} : { Range: `bytes=${j.from}-${j.to - 1}` } });
     let b = await r.blob();
     if (j.from !== undefined && r.status === 200) b = b.slice(j.from, j.to); // sunucu aralığı yok saydıysa
-    parts.push(b);
+    parts.push(b); tick?.();
   }
   return { blob: new Blob(parts), at: need[0].at };
 }
@@ -114,17 +114,29 @@ export function levelGain(channels) {
 const copy4 = (from, to) => to.getContext("2d").drawImage(from, 0, 0);
 const soft = (x) => { const a = Math.abs(x); return a <= 0.85 ? x : Math.sign(x) * (0.85 + 0.13 * Math.tanh((a - 0.85) / 0.13)); };
 
+/** Sesin from-to aralığını çözüp ctx'e dizer. Paketler yirmişer saniyelik bloklarda toplanır: her paket ayrı kaynak olunca süre, uzunluğun karesiyle büyüyordu (13 dakikalık klip saatlerce sürüyordu). */
+async function pour(M, track, from, to, ctx, { tick, signal } = {}) {
+  let b = null;
+  const flush = () => {
+    if (!b) return;
+    const buffer = new AudioBuffer({ length: b.n, numberOfChannels: b.ch.length, sampleRate: b.rate }), node = ctx.createBufferSource(), when = b.at - from;
+    b.ch.forEach((c, k) => buffer.copyToChannel(c.subarray(0, b.n), k)); b = null;
+    node.buffer = buffer; node.connect(ctx.destination);
+    if (when >= 0) node.start(when); else if (-when < buffer.duration) node.start(0, -when);
+  };
+  for await (const { buffer, timestamp } of new M.AudioBufferSink(track).buffers(from, to)) {
+    if (signal?.aborted) throw new Cancelled();
+    const rate = buffer.sampleRate, n = buffer.numberOfChannels, end = b && b.at + b.n / b.rate, near = b && b.rate === rate && b.ch.length === n && Math.abs(timestamp - end) < 0.005; // akışta boşluk varsa yeni blok kendi yerinden başlar
+    if (!near || b.n + buffer.length > b.ch[0].length) { flush(); b = { at: near ? end : timestamp, rate, n: 0, ch: Array.from({ length: n }, () => new Float32Array(Math.max(20 * rate, buffer.length))) }; }
+    b.ch.forEach((c, k) => buffer.copyFromChannel(c.subarray(b.n, b.n + buffer.length), k)); b.n += buffer.length; tick?.();
+  }
+  flush();
+}
+
 async function clipAudio(M, input, base, it, frames, opt) {
   const track = await input.getPrimaryAudioTrack();
   const { sp = 1, rv } = it.fx || {}, raw = sp === 1 ? frames : Math.max(1, Math.round((it.end_s - it.start_s) * RATE)), ctx = new OfflineAudioContext(2, raw, RATE);
-  if (track) {
-    for await (const { buffer, timestamp } of new M.AudioBufferSink(track).buffers(base + it.start_s, base + it.end_s)) {
-      const node = ctx.createBufferSource(), when = timestamp - base - it.start_s;
-      node.buffer = buffer;
-      node.connect(ctx.destination);
-      if (when >= 0) node.start(when); else if (-when < buffer.duration) node.start(0, -when);
-    }
-  }
+  if (track) await pour(M, track, base + it.start_s, base + it.end_s, ctx, opt);
   let out = await ctx.startRendering(), ch = [out.getChannelData(0), out.getChannelData(1)];
   if (rv) ch.forEach((c) => c.reverse());
   if (sp !== 1) { const made = stretch(ch, frames, sp); out = new AudioBuffer({ length: frames, numberOfChannels: 2, sampleRate: RATE }); ch = made.map((c, k) => { out.copyToChannel(c, k); return out.getChannelData(k); }); }
@@ -140,7 +152,7 @@ export async function voice(clip, start, end, signal) {
   try {
     const track = await input.getPrimaryAudioTrack(); if (!track) return null;
     const base = got.base ?? (await input.getFirstTimestamp()) - got.at, ctx = new OfflineAudioContext(1, Math.max(1, Math.round((end - start) * 16000)), 16000);
-    for await (const { buffer, timestamp } of new M.AudioBufferSink(track).buffers(base + start, base + end)) { const node = ctx.createBufferSource(), when = timestamp - base - start; node.buffer = buffer; node.connect(ctx.destination); if (when >= 0) node.start(when); else if (-when < buffer.duration) node.start(0, -when); }
+    await pour(M, track, base + start, base + end, ctx, { signal });
     return (await ctx.startRendering()).getChannelData(0);
   } finally { input.dispose(); }
 }
@@ -331,15 +343,16 @@ async function attempt(store, { name, items, sounds = [], layers = [], format, f
     return mix.add(out, from);
   };
 
-  const load = (it) => { const p = it && download(it.clip, it.start_s, it.end_s, short, signal); p?.catch(() => {}); return p; };
+  const tell = (i) => onProgress({ part: (0.96 * frame) / all, step: `${i + 1}/${items.length} parça` });
+  let now4 = first, told = 0; const tick = () => { const t = performance.now(); if (t - told > 2000) { told = t; tell(now4); } }; // uzun klip inerken ve sesi hazırlanırken de iş sürüyor desin; yoksa başka bilgisayar devralır
+  const load = (it) => { const p = it && download(it.clip, it.start_s, it.end_s, short, signal, tick); p?.catch(() => {}); return p; };
   try {
     mix = await mixer(M, sounds, signal);
     await output.start();
-    const tell = (i) => onProgress({ part: (0.96 * frame) / all, step: `${i + 1}/${items.length} parça` });
     const keepSound = async (i, out) => store.sound(i, [0, 1].map((n) => { const c = out.getChannelData(n), v = new Int16Array(c.length); for (let k = 0; k < c.length; k++) v[k] = Math.round(Math.max(-1, Math.min(1, c[k])) * 32767); return v; }));
     let next = load(items[first]);
     for (let i = first; i < items.length; i++) {
-      const it = items[i];
+      const it = items[i]; now4 = i;
       tell(i);
       const { blob, at, picture, base: zero } = await next;
       next = load(items[i + 1]); // sıradakini şimdiden indir
@@ -395,7 +408,7 @@ async function attempt(store, { name, items, sounds = [], layers = [], format, f
           const track = await input.getPrimaryVideoTrack();
           if (!track) throw new Error(`“${it.clip.title}” klibinde görüntü yok.`);
           const base = zero ?? (await input.getFirstTimestamp()) - at; // klibin 0. saniyesinin akıştaki yeri
-          await keepSound(i, await blend(fx.fz ? new AudioBuffer({ length: sound, numberOfChannels: 2, sampleRate: RATE }) : await clipAudio(M, input, base, it, sound, { level, edges: [come, go].map((j, k) => Math.max(j ? 0.1 : fade ? 0.25 : 0.008, (k ? fx.fo : fx.fi) || 0)) }), starts[i] / fps));
+          await keepSound(i, await blend(fx.fz ? new AudioBuffer({ length: sound, numberOfChannels: 2, sampleRate: RATE }) : await clipAudio(M, input, base, it, sound, { level, tick, signal, edges: [come, go].map((j, k) => Math.max(j ? 0.1 : fade ? 0.25 : 0.008, (k ? fx.fo : fx.fi) || 0)) }), starts[i] / fps));
           const times = function* () { for (let q = n; q < count; q++) yield base + srcAt(it, (q + 0.5) / fps); };
           const copy = (s, cv) => { cv ||= new OffscreenCanvas(s.displayWidth, s.displayHeight); s.draw(cv.getContext("2d"), 0, 0, cv.width, cv.height); return cv; }, show = (cv) => paint(cv.width, cv.height, (c, ...box) => c.drawImage(cv, ...box)), pool = [];
           for (const how of [{}, { hardwareAcceleration: "prefer-software" }]) try { // cihazın çözücüsü takılırsa kaldığı kareden yazılımla sürer
