@@ -94,6 +94,13 @@ export const look = () => tick();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
 export const liveAirs = () => [...airs.values()].filter((a) => alive(a) && mine(a)).sort((a, b) => (nowOf(b) || 0) - (nowOf(a) || 0) || a.start - b.start);
 export const known = (id) => airs.get(id);
+const finding = new Map();
+/** Yayın kaydının adresi. Çoğunu sunucu önceden bulur; kalanı burada bir kez sorulur. */
+export function address(a) {
+  if (a.master) return Promise.resolve(a.master);
+  if (!finding.has(a.id)) finding.set(a.id, backend.air("open", { id: a.id }).then((r) => { const k = airs.get(a.id); if (k) k.master = r.master; return (a.master = r.master); }).finally(() => finding.delete(a.id)));
+  return finding.get(a.id);
+}
 
 // ---- küçük parçalar ----
 export const thumbOf = (a) => (alive(a) ? `https://web.kick.com/api/v1/channels/${a.streamer_id}/thumbnail.jpeg?height=360` : `https://web.kick.com/api/v1/videos/${a.id}/thumbnail.jpeg`);
@@ -192,7 +199,7 @@ export async function streamerBox(el, sid) {
   el.onclick = async (e) => { const a = e.target.closest("[data-go]"); if (e.target.closest("[data-more]")) { open = true; draw(); } else if (a) { e.preventDefault(); await closeSheet(); location.hash = a.getAttribute("href"); } };
   const read = async () => { rows = await backend.list("airs", [["streamer_id", "eq", sid]], LIGHT); rows.forEach((r) => airs.set(r.id, r)); draw(); };
   draw();
-  try { await read(); await backend.air("streams", { id: sid }); busy = false; await read(); } catch (e) { busy = false; console.warn("Yayınlar:", e); draw(); }
+  try { await read(); await backend.air("streams", { id: sid }); busy = false; await read(); for (const a of rows.filter((a) => !a.gone && a.open && !a.master).sort((x, y) => y.start - x.start).slice(0, 4)) if (el.isConnected) await address(a).catch(() => {}); } catch (e) { busy = false; console.warn("Yayınlar:", e); draw(); } // ilk sıradakiler dokunulmadan hazırlanır
 }
 
 export const actions = {

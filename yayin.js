@@ -63,12 +63,12 @@ export function makeVod(page, db) {
     let r = null; try { r = await page(url); } catch { /* bağlantı koptu ya da süre doldu */ }
     if (r?.status === 200 && r.text) return r.text;
     if (r?.status === 404) throw new Fail(lost);
-    throw new Fail(!r ? "Kick'e ulaşılamadı. Biraz sonra yeniden dene." : r.status === 403 || r.status === 429 ? `Kick şu an isteği geri çevirdi (hata ${r.status}). Birkaç dakika sonra yeniden dene.` : `Kick yanıt vermedi (hata ${r.status}).`);
+    throw Object.assign(new Fail(!r ? "Kick'e ulaşılamadı. Biraz sonra yeniden dene." : r.status === 403 || r.status === 429 ? `Kick şu an isteği geri çevirdi (hata ${r.status}). Birkaç dakika sonra yeniden dene.` : `Kick yanıt vermedi (hata ${r.status}).`), { later: true }); // later: geçici, sonra yeniden denenir
   }
   async function find(url) {
     const link = vodLink(url); if (!link) throw new Fail("Bu bir Kick yayın bağlantısına benzemiyor.");
     const d = details(await read(`https://kick.com/${link.slug}/videos/${link.id}`, "Bu yayın Kick'te yok. Silinmiş olabilir."), link.id);
-    if (!d?.channel?.id) throw new Fail("Kick bu yayının bilgisini vermedi. Biraz sonra yeniden dene.");
+    if (!d?.channel?.id) throw Object.assign(new Fail("Kick bu yayının bilgisini vermedi. Biraz sonra yeniden dene."), { later: true });
     if (d.status && d.status !== "public") throw new Fail("Bu yayın herkese açık değil, uygulamaya eklenemez.");
     let ok = false; try { const u = new URL(d.recording_url); ok = u.protocol === "https:" && u.hostname === HOST && u.pathname.endsWith(".m3u8"); } catch { /* adres yok */ }
     if (!ok) throw new Fail("Kick bu yayının videosunu vermiyor. Yalnızca abonelere açık olabilir.");

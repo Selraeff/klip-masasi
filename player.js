@@ -1,7 +1,8 @@
-// Kick klipleri HLS biçiminde. Safari kendisi oynatır; diğerlerinde hls.js kullanılır.
+// Kick klipleri HLS biçiminde. Klipleri Safari kendisi oynatır; yayınlarda ve diğer tarayıcılarda hls.js kullanılır.
 const URL_HLS = "https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.light.min.mjs";
 import { cutOf, levels, part, tall } from "./yayin.js";
 const native = (v) => /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent) && !!v.canPlayType("application/vnd.apple.mpegurl");
+const mse = () => !!(self.ManagedMediaSource || self.MediaSource);
 let lib = null;
 // Yayından alınan bölüm: yayının listesi okunur, yalnızca o aralığın parçaları kalır.
 const cuts = new Map();
@@ -56,8 +57,8 @@ function steady(video, h, gone) {
   // Parçanın ortasına gidilince oraya kadarki kısım da iner; bir saniyede inebilecek en iyi kalite seçilir, sonraki parçada normale döner.
   const quick = (at) => {
     if (!h.autoLevelEnabled || !h.levels.length || inBuffer(video, at)) return; const into = Math.max(1, at - (fragAt(h, at)?.start ?? at)), est = h.bandwidthEstimate;
-    let i = h.autoLevelCapping < 0 ? h.levels.length - 1 : Math.min(h.autoLevelCapping, h.levels.length - 1); while (i > 0 && (h.levels[i].bitrate * 1.5 > est || h.levels[i].bitrate * 1.25 * into > est * 1.2)) i--;
-    if (i !== h.loadLevel) h.nextLoadLevel = i;
+    let i = h.autoLevelCapping < 0 ? h.levels.length - 1 : Math.min(h.autoLevelCapping, h.levels.length - 1); while (i > 0 && (h.levels[i].bitrate * 2 > est || h.levels[i].bitrate * 1.25 * into > est * 1.2)) i--;
+    h.nextLoadLevel = i; // kalite aynı kalsa da yazılır: yazılmazsa hls.js boş payla internete ucu ucuna yeten boyu seçip takılıyor
   };
   quicks.set(video, quick);
   const on = { seeking: () => quick(video.currentTime), seeked: mark, playing: mark, waiting: slow }; for (const k in on) video.addEventListener(k, on[k]);
@@ -101,14 +102,14 @@ const inBuffer = (v, at = v.currentTime) => { for (let i = 0; i < v.buffered.len
 const nudge = (v) => { v.currentTime = Math.max(0, Math.min(v.currentTime + 0.05, (v.duration || Infinity) - 0.1)); };
 
 // own: kendi videon, {text: oynatma listesi, auth: okuma izni}. Dosya Drive'da kapalı durduğu için her istek izinle gider.
-// how: {grow: yayın hâlâ sürüyor, at: kaçıncı saniyeden başlasın, fit: kalite ekrandaki boyu aşmasın, low: küçük önizleme, en çok 360p, q: elle seçilen kalite}
+// how: {grow: yayın hâlâ sürüyor, at: kaçıncı saniyeden başlasın, fit: kalite ekrandaki boyu aşmasın, low: küçük önizleme, en çok 360p, q: elle seçilen kalite, whole: parçalar bütün alınsın, plain: Safari kendisi oynatsın}
 export async function attach(video, url, onError = () => {}, own = null, how = {}) {
   detach(video);
   video.dataset.src = url; video.onerror = null;
   const redo = (more) => { const next = { ...how, ...more, go: !video.paused || how.go }; attach(video, url, onError, own, next).then(() => { if (next.go && turns.get(video)?.how === next) video.play().catch(() => {}); next.go = false; }); }; // oynuyorduysa yeni kaynakta da oynar
   turns.set(video, { how, redo });
   const cut = own ? null : cutOf(url), begin = () => { if (how.at !== undefined) video.addEventListener("loadedmetadata", () => { video.currentTime = how.at; }, { once: true }); };
-  if (native(video) && !own && !cut && !how.grow && !how.low) {
+  if (native(video) && !own && !cut && !how.low && (how.plain || (!how.grow && !(how.fit && mse())))) { // yayını Safari'nin kendisi oynatırsa her sarışta en büyük parçaları bekletiyor
     const src = how.q ? await single(url, how.q) : url; if (video.dataset.src !== url || !video.isConnected) return;
     begin(); video.onerror = onError; video.src = src;
     // Video asla baştan açılmaz: önce dürtülür, yetmezse biraz geri gidip sarılan yere dönülür.
@@ -122,6 +123,7 @@ export async function attach(video, url, onError = () => {}, own = null, how = {
     });
     return;
   }
+  const spare = how.fit && !how.plain && native(video); // olmazsa Safari'nin kendi oynatıcısı denenir
   try {
     const Hls = (await (lib ||= import(URL_HLS))).default;
     if (video.dataset.src !== url || !video.isConnected) return; // bu arada başka klibe geçildi
@@ -141,6 +143,7 @@ export async function attach(video, url, onError = () => {}, own = null, how = {
       if (how.fit && !how.whole && e.type === Hls.ErrorTypes.MEDIA_ERROR) return again();
       if (e.type === Hls.ErrorTypes.MEDIA_ERROR && !healed) { healed = true; const on = !video.paused; h.recoverMediaError(); if (on) video.play().catch(() => {}); }
       else if (e.type === Hls.ErrorTypes.NETWORK_ERROR && e.frag && lost++ < 3) setTimeout(() => { if (players.get(video) === h) h.startLoad(video.currentTime); }, 1000 * lost); // internet kısa süre gitti
+      else if (spare) redo({ plain: true, at: video.currentTime || how.at });
       else { detach(video); onError(); }
     });
     // hls.js ilk yere ancak parça bitince gidiyor; oynatılacak yer inmişse hemen gidilir.
@@ -150,6 +153,6 @@ export async function attach(video, url, onError = () => {}, own = null, how = {
     }); }
     h.loadSource(own ? blobOf(own.text) : url); h.attachMedia(video);
     guard(video, own?.auth ? 9000 : 3000, () => done + (frag?.stats.loaded || 0), (n) => { if (how.fit && !how.whole && n === 3 && done > 1e6) again(); else if (inBuffer(video)) nudge(video); else if (h.levels.length) { h.stopLoad(); h.startLoad(video.currentTime); } });
-  } catch { lib = null; onError(); }
+  } catch { lib = null; spare ? redo({ plain: true }) : onError(); }
 }
 export function detach(video) { if (!video) return; guards.get(video)?.(); guards.delete(video); players.get(video)?.destroy(); players.delete(video); dates.delete(video); turns.delete(video); }

@@ -94,7 +94,7 @@ export function makeAir(get, db, vod) {
   }
 
   return {
-    /** İki dakikada bir: canlıları say, bitenleri kapat, sırası gelen yayıncıların listesini tazele, yeni biten yayınların sohbetine bak. */
+    /** İki dakikada bir: canlıları say, bitenleri kapat, sırası gelen yayıncıların listesini tazele, yeni biten yayınların sohbetine bak, kayıt adreslerini hazırla. */
     async pulse() {
       if (!(await db.claim("beat", BEAT - 15000))) return { fresh: true };
       const t0 = Date.now(), team = await db.team(), [{ live, whole }, was] = await Promise.all([liveNow(), db.open()]), by = new Map(team.map((s) => [s.id, s]));
@@ -107,6 +107,8 @@ export function makeAir(get, db, vod) {
       if (extra.length) await db.beat(await pool(extra, 5, ([sid, x]) => beatOf(sid, x))); // Türkçe listede görünmeyen canlılar
       if (Date.now() - t0 < 35000) for (const a of await db.bare(5)) if (Date.now() - t0 < 45000) await fill({ chat: [], crowd: [], ...a }, 18);
       if (await db.claim("sweep", 86400000)) await db.sweep(t0 - 31 * 86400000);
+      // Kaydın adresi Kick'in sayfasından 2-3 saniyede bulunuyor; önceden bulunur ki yayın dokununca beklemeden açılsın. "": Kick vermiyor, yeniden bakılmaz.
+      if (Date.now() - t0 < 40000) { let stop = false; await pool(await db.unfound(6), 3, async (a) => { if (stop || !by.has(a.streamer_id)) return; try { await db.save(a.id, { master: (await vod.info({ url: `https://kick.com/${by.get(a.streamer_id).slug}/videos/${a.id}` })).master }); } catch (e) { if (!(e instanceof Fail) || e.later) stop = true; else if (!a.live) await db.save(a.id, { master: "" }); } }); }
       return { live: now.size + extra.length, scanned: turn.size };
     },
     /** Yayıncının listesini hemen tazeler (profili açılınca) */

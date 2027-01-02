@@ -10,6 +10,7 @@ export function localAir(get, db, vod) {
     slug: async (id) => (await db("streamers", "list", { where: [["id", "eq", id]] }))[0]?.slug,
     open: () => list([["live", "eq", true]]), one,
     bare: async (n) => (await list()).filter((a) => a.chat_avg === null && !a.live && !a.gone && a.dur >= 600).sort((a, b) => b.start - a.start).slice(0, n),
+    unfound: async (n) => (await list()).filter((a) => (a.master ?? null) === null && a.open && !a.gone).sort((a, b) => b.live - a.live || b.start - a.start).slice(0, n),
     save: async (id, patch) => { const a = await one(id); if (a) await put([{ ...a, ...patch }]); },
     beat: async (rows) => put(await Promise.all(rows.map(async ({ at, ...r }) => { const a = (await one(r.id)) || { dur: 0, seen: 0, total: 0, crowd: [], recent: [], chat: [] }, top = r.now !== null && r.now > (a.peak ?? -1);
       return { ...a, ...r, live: true, open: true, gone: false, dur: Math.max(a.dur, at), peak: top ? r.now : a.peak, peak_at: top ? at : a.peak_at, seen: a.seen + (r.now === null ? 0 : 1), total: a.total + (r.now || 0), crowd: [...(a.crowd || []), ...r.crowd], recent: [...(a.recent || []), ...(r.now === null ? [] : [r.now])].slice(-30) }; }))),

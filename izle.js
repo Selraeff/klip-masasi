@@ -4,7 +4,7 @@ import { chunk, middle, talk } from "./akis.js";
 import { boxes, gradeHtml, picture, ranger, words } from "./kirp.js";
 import { attach, BEHIND, choose, datesOf, detach, grades, rest, snap, wake, warm } from "./player.js";
 import { S, render, target } from "./state.js";
-import { alive, freshen, freshOf, known, nowOf, paint, signals, SAY, thumbOf, times } from "./yayinlar.js";
+import { address, alive, freshen, freshOf, known, nowOf, paint, signals, SAY, thumbOf, times } from "./yayinlar.js";
 import { $, clock, count, dateShort, dayName, esc, icon, oops, people, sheet, store, toast } from "./ui.js";
 import { dayOf } from "./kick.js";
 
@@ -152,7 +152,7 @@ async function start(me) {
   const fail = (m) => { me.v = null; say(onAir() ? `<iframe class="watch" src="https://player.kick.com/${esc(who().slug)}" allow="autoplay; fullscreen" allowfullscreen title="Kick oynatıcısı"></iframe>` : `<div class="watch nov"><p>${esc(m)}</p><a class="btn sun" href="https://kick.com/${esc(who().slug)}/videos/${me.id}" target="_blank" rel="noopener">Kick'te aç</a></div>`); me.lost = m; drawAll(); playBtn(); render(); };
   if (!me.a.open && !onAir()) return fail("Bu yayını yalnızca kanalın aboneleri izleyebiliyor.");
   let src = me.a.master;
-  if (!src) try { src = (await backend.air("open", { id: me.id })).master; } catch (e) { if (X === me) fail(e.message); return; }
+  if (!src) try { src = await address(me.a); } catch (e) { if (X === me) fail(e.message); return; }
   if (X !== me) return;
   if (fresh) box.querySelector("video").replaceWith(fresh); fresh = null; const v = (me.v = box.querySelector("video")), grow = onAir(); v.poster = thumbOf(me.a); wireVideo(v);
   let tried = false; const go = (s) => attach(v, (me.src = s), async () => { if (X !== me) return; if (tried) return fail("Yayın bu cihazda açılamadı."); tried = true; try { go((await backend.air("open", { id: me.id })).master); } catch (e) { fail(e.message); } }, null, { grow, fit: true, q: wish(), ...(me.first !== undefined ? { at: me.first } : grow ? {} : { at: left.get(me.id) || 0 }) });
