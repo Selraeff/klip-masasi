@@ -66,7 +66,7 @@ async function playlist(url, short, signal) {
   });
   if (!variants.length) return only(parsePlaylist(text, url), url);
   variants.sort((a, b) => a.bw - b.bw);
-  const pick = variants.find((v) => v.size >= short) || variants.at(-1);
+  const q = short > 160 && cutOf(url)?.q, pick = (q && variants.filter((v) => v.size && v.size <= q).at(-1)) || variants.find((v) => v.size >= short) || variants.at(-1); // kesitte kalite elle seçildiyse ona uyulur; yalnızca ses gerekiyorsa (160) en küçüğü yeter
   return only(parsePlaylist(await (await grab(pick.url, { signal })).text(), pick.url), url);
 }
 

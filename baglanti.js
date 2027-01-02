@@ -1,9 +1,9 @@
 // Bağlantıyla ekleme: Kick klibi olduğu gibi, Kick yayını seçilen aralığıyla, YouTube videosu ise elindeki dosyasından seçilen aralıkla eklenir.
 import { S } from "./state.js";
 import { backend } from "./backend.js";
-import { boxes, picture, ranger, words } from "./kirp.js";
+import { boxes, gradeHtml, picture, ranger, words } from "./kirp.js";
 import { addMedia } from "./media.js";
-import { attach, detach } from "./player.js";
+import { attach, detach, grades } from "./player.js";
 import { vodLink } from "./yayin.js";
 import { $, closeSheet, esc, icon, oops, sheet, uid } from "./ui.js";
 
@@ -27,18 +27,19 @@ export function linkSheet({ pid = null, done }) {
     if (mode === "vod" && b - a > 3600) return "Tek seferde en çok 1 saatlik aralık eklenebilir.";
     return "";
   };
-  const show = () => { const el = $("#lsum"); if (!el) return; const bad = wrong(); el.textContent = bad || `Eklenecek bölüm: ${words(read("to") - read("from"))}`; go.disabled = busy || !!bad || (mode === "yt" && !file); };
+  let q = 0, list = []; const paint = () => { const el = $("#lgrade"); if (!el || !list.length) return; el.hidden = false; el.innerHTML = `<p class="small dim" style="margin-bottom:8px">Görüntü kalitesi</p>${gradeHtml(list, q, Math.max(0, read("to") - read("from")))}`; };
+  const show = () => { if (mode === "vod") paint(); const el = $("#lsum"); if (!el) return; const bad = wrong(); el.textContent = bad || `Eklenecek bölüm: ${words(read("to") - read("from"))}`; go.disabled = busy || !!bad || (mode === "yt" && !file); };
   const range = (at) => `${boxes("from", "Başlangıç")}${boxes("to", "Bitiş")}<p class="small" id="lsum" role="status"></p><input type="text" name="n" maxlength="120" autocomplete="off" placeholder="Adı (boş bırakabilirsin)" aria-label="Adı">`;
   const wire = (at) => { if (at) write("from", at); go.textContent = pid ? "Projeye ekle" : "Klip olarak ekle"; show(); };
   const reset = () => { look++; stopAll(); mode = info = file = null; box.innerHTML = ""; hint.classList.remove("hide"); go.textContent = "Devam"; go.disabled = false; };
 
   function openVod(d, at) {
     mode = "vod"; info = d; hint.classList.add("hide");
-    box.innerHTML = `<div class="vbox"><video class="watch" controls playsinline></video></div><div><b class="cut" style="display:block">${esc(d.title || "Yayın")}</b><p class="small dim">${esc(d.name)} · ${new Date(d.start).toLocaleDateString("tr-TR", { day: "numeric", month: "long" })} · ${words(d.duration)}${d.mature ? " · 18+" : ""}</p></div>${range()}
+    box.innerHTML = `<div class="vbox"><video class="watch" controls playsinline></video></div><div><b class="cut" style="display:block">${esc(d.title || "Yayın")}</b><p class="small dim">${esc(d.name)} · ${new Date(d.start).toLocaleDateString("tr-TR", { day: "numeric", month: "long" })} · ${words(d.duration)}${d.mature ? " · 18+" : ""}</p></div>${range()}<div id="lgrade" hidden></div>
       ${d.expires ? `<p class="small dim">Kick bu yayını ${new Date(d.expires).toLocaleDateString("tr-TR", { day: "numeric", month: "long" })} tarihinde siliyor. Bu bölümü kullandığın videoyu o güne kadar hazırla.</p>` : ""}`;
     const v = video(); if (at) v.addEventListener("loadedmetadata", () => { v.currentTime = at; }, { once: true });
     attach(v, d.master, () => { if (v.isConnected) v.closest(".vbox").outerHTML = `<p class="note">Yayın bu tarayıcıda açılamadı. Aralığı yazarak yine de ekleyebilirsin.</p>`; });
-    wire(at);
+    q = 0; list = []; wire(at); grades(d.master).then((l) => { if (info === d) { list = l; paint(); } }).catch((e) => console.warn("Kaliteler:", e));
   }
   function openYt(at) {
     mode = "yt"; hint.classList.add("hide");
@@ -57,7 +58,7 @@ export function linkSheet({ pid = null, done }) {
     if (tidy(e.target)) show();
   });
   box.addEventListener("change", (e) => { const t = e.target.closest(".tm"), v = video(); if (t && v?.readyState) { const s = read(t.dataset.t); if (s < (v.duration || 0)) v.currentTime = s; } });
-  box.onclick = (e) => { const b = e.target.closest("[data-now]"), v = video(); if (!b) return; if (!v?.readyState) return oops(new Error(mode === "yt" ? "Önce video dosyasını seç." : "Yayın daha açılmadı.")); write(b.dataset.now, b.dataset.now === "to" ? Math.ceil(v.currentTime) : v.currentTime); show(); };
+  box.onclick = (e) => { const g = e.target.closest("[data-grade]"); if (g) { q = +g.dataset.grade; return paint(); } const b = e.target.closest("[data-now]"), v = video(); if (!b) return; if (!v?.readyState) return oops(new Error(mode === "yt" ? "Önce video dosyasını seç." : "Yayın daha açılmadı.")); write(b.dataset.now, b.dataset.now === "to" ? Math.ceil(v.currentTime) : v.currentTime); show(); };
   form.u.oninput = () => { if (mode && !busy) reset(); };
 
   form.onsubmit = async (e) => {
@@ -73,7 +74,7 @@ export function linkSheet({ pid = null, done }) {
         go.textContent = "Ekleniyor…"; return await finish(await backend.kick("clip", { url }));
       }
       const from = read("from"), to = read("to"), title = form.n.value.trim();
-      if (mode === "vod") { go.textContent = "Ekleniyor…"; return await finish(await backend.vod("add", { url, from, to, title, thumb: await picture(video(), from) })); }
+      if (mode === "vod") { go.textContent = "Ekleniyor…"; return await finish(await backend.vod("add", { url, from, to, title, q, thumb: await picture(video(), from) })); }
       const say = (p) => { const el = $("#mjob"); if (el && form.isConnected) el.innerHTML = `<p style="margin-bottom:8px"><b>Hazırlanıp yükleniyor, %${Math.round(p * 100)}</b><br><span class="small dim">Bitene kadar bu ekranı açık tut.</span></p><div class="prog"><i style="--p:${p * 0.98}"></i></div>`; };
       go.textContent = "Ekleniyor…"; video()?.pause(); say(0);
       await finish(await addMedia(file, { id: "m-" + uid(), title: (title || file.name.replace(/\.[^.]+$/, "")).slice(0, 80) || "Video", creator: S.people.get(S.me)?.name || null, from, to }, say));

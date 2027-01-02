@@ -3,6 +3,7 @@ import { part, strip } from "./app.js";
 import { backend, LIGHT } from "./backend.js";
 import { addDays, dayOf, dayStart } from "./kick.js";
 import { words } from "./kirp.js";
+import { warm } from "./player.js";
 import { S, activeStreamers, render, vals } from "./state.js";
 import { $, clock, closeSheet, count, dayName, esc, icon, mascot, oops, sheet, shortDay, store, weekday } from "./ui.js";
 
@@ -123,7 +124,7 @@ export const view = {
     <div class="in"><section id="alive" hidden><div class="dayhead" style="margin-top:4px"><h2>Şu an yayında</h2></div><div class="whos" id="alives"></div></section><div id="aodd"></div>
     <div class="searchbar"><input type="search" id="aq" placeholder="Yayıncı, başlık veya kategori ara" aria-label="Yayın ara" autocomplete="off" value="${esc(A.q)}"><button class="ico" data-a="airFilters" aria-label="Filtreler">${icon("filter")}</button></div>
     <div id="astatus" class="row small dim wrap" style="min-height:44px"></div><div id="agrid"></div></div>`,
-  draw, enter: () => tick(true),
+  draw, enter: () => { warm(); return tick(true); },
 };
 document.addEventListener("input", (e) => { if (e.target.id === "aq") { A.q = e.target.value; A.shown = 24; render(); } });
 
@@ -161,7 +162,7 @@ export async function streamerBox(el, sid) {
   const draw = () => {
     if (!el.isConnected) return; const l = rows.filter((a) => !a.gone).sort((a, b) => b.start - a.start), old = l.filter((a) => !alive(a) && a.views).slice(0, 24).reverse(), most = Math.max(1, ...old.map((a) => a.views)), usual = old[0]?.u_views;
     const html = `<h3>Yayınları</h3>${!l.length ? `<p class="dim">${busy ? '<i class="busy"></i> Yayınlar geliyor' : "Kick'te duran yayın kaydı yok."}</p>` : `${old.length > 3 ? `<div class="aired"><p class="small dim">Yayın başına izlenme, eskiden yeniye. Parlak olanlar genelin en az 1,5 katı.</p><div class="cols">${old.map((a) => `<a href="#/yayin/${a.id}" data-go class="${usual && a.views >= usual * 1.5 ? "hi" : ""}" style="--h:${Math.max(4, Math.round((a.views / most) * 100))}%" title="${esc(since(a))}: ${count(a.views)} izlenme" aria-label="${esc(since(a))}, ${count(a.views)} izlenme"></a>`).join("")}${usual ? `<i style="--h:${Math.round((usual / most) * 100)}%"><span>genelde ${n(usual)}</span></i>` : ""}</div></div>` : ""}
-      <div class="stack" style="gap:8px">${l.slice(0, open ? 99 : 5).map((a) => `<a class="pick airrow" href="#/yayin/${a.id}" data-go><span class="pic"><img src="${esc(thumbOf(a))}" alt="" loading="lazy">${alive(a) ? '<span class="tag m live">CANLI</span>' : ""}</span><span class="grow"><b class="cut" style="display:block">${alive(a) ? "Şu an yayında" : `${dayName(dayOf(a.start))} ${new Date(a.start).toLocaleDateString("tr-TR", { weekday: "short" })}`}</b><span class="small dim cut" style="display:block">${clock(a.start)} · ${words(Math.round((alive(a) ? Date.now() - a.start : a.dur * 1000) / 60000) * 60)}${a.open ? "" : " · abonelere özel"}</span><span class="small cut" style="display:block">${facts(a)}</span></span>${badge(oddOf(a))}</a>`).join("")}</div>${l.length > 5 && !open ? `<button class="btn wide" style="margin-top:10px" data-more>Bütün yayınları göster (${l.length})</button>` : ""}`}`;
+      <div class="stack" style="gap:8px">${l.slice(0, open ? 99 : 5).map((a) => `<a class="pick airrow" href="#/yayin/${a.id}" data-go><span class="pic"><img src="${esc(thumbOf(a))}" alt="" loading="lazy">${alive(a) ? '<span class="tag m live">CANLI</span>' : ""}</span><span class="grow"><b class="cut" style="display:block">${location.hash === `#/yayin/${a.id}` ? "İzlediğin: " : ""}${alive(a) ? "Şu an yayında" : `${dayName(dayOf(a.start))} ${new Date(a.start).toLocaleDateString("tr-TR", { weekday: "short" })}`}</b><span class="small dim cut" style="display:block">${clock(a.start)} · ${words(Math.round((alive(a) ? Date.now() - a.start : a.dur * 1000) / 60000) * 60)}${a.open ? "" : " · abonelere özel"}</span><span class="small cut" style="display:block">${facts(a)}</span></span>${badge(oddOf(a))}</a>`).join("")}</div>${l.length > 5 && !open ? `<button class="btn wide" style="margin-top:10px" data-more>Bütün yayınları göster (${l.length})</button>` : ""}`}`;
     if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; }
   };
   el.onclick = async (e) => { const a = e.target.closest("[data-go]"); if (e.target.closest("[data-more]")) { open = true; draw(); } else if (a) { e.preventDefault(); await closeSheet(); location.hash = a.getAttribute("href"); } };

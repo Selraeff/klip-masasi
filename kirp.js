@@ -5,6 +5,9 @@ const UNITS = [["sa", 3600], ["dk", 60], ["sn", 1]];
 export const words = (s) => { s = Math.round(s); return UNITS.map(([u, k]) => { const n = Math.floor(s / k); s -= n * k; return n ? `${n} ${u}` : ""; }).filter(Boolean).join(" ") || "0 sn"; };
 export const boxes = (k, label) => `<div class="tm" data-t="${k}"><b>${label}</b><div>${UNITS.map(([u]) => `<label><input type="text" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="0" aria-label="${label}, ${{ sa: "saat", dk: "dakika", sn: "saniye" }[u]}"><span>${u}</span></label>`).join("")}</div><button type="button" class="chip" data-now="${k}">Şu anki yer</button></div>`;
 
+/** Yayından alınacak bölümün görüntü kalitesi. list: player.js grades(), q: seçilen boy (0: otomatik), sec: bölümün süresi */
+export const gradeHtml = (list, q, sec) => { const g = list.find((x) => x.h === q); return `<div class="chips flow">${[{ h: 0, name: "Otomatik" }, ...list].map((x) => `<button type="button" class="chip" data-grade="${x.h}" aria-pressed="${x.h === q}">${x.name}</button>`).join("")}</div><p class="small dim" style="margin-top:6px">${g ? `Bu bölüm yaklaşık ${Math.max(1, Math.round((g.rate * 1.2 * sec) / 8e6))} MB.` : "Videoyu hazırlarken seçtiğin kaliteye uyar."}</p>`; };
+
 /** Videonun verilen anındaki görüntü; kartın resmi olur. Alınamazsa null. */
 export async function picture(v, at) {
   if (!v?.videoWidth) return null;

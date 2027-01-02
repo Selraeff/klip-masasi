@@ -16,7 +16,7 @@ async function patient(input, init = {}) {
   finally { clearTimeout(t); init.signal?.removeEventListener("abort", stop); }
 }
 /** airs tablosunun listelerde gereken sütunları; çizelge verisi yalnızca yayın açılınca okunur */
-export const LIGHT = "id,streamer_id,title,category,start,dur,live,open,gone,mature,hide,now,peak,peak_at,seen,total,views,last,chat_avg,chat_top,chat_at,mini,recent,beat,u_views,u_last,u_dur,u_chat,u_peak";
+export const LIGHT = "id,streamer_id,title,category,start,dur,live,open,gone,mature,hide,now,peak,peak_at,seen,total,views,last,chat_avg,chat_top,chat_at,mini,recent,beat,u_views,u_last,u_dur,u_chat,u_peak,master";
 export const TABLES = ["people", "settings", "streamers", "roles", "lists", "favs", "projects", "items", "activity", "videos", "renders", "rooms", "hidden", "ends", "sounds", "packs", "layers", "jobs"];
 
 export const backend = isLocal ? await localBackend() : await supabaseBackend();

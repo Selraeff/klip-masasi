@@ -1,6 +1,7 @@
 // Kick yayın kaydından (VOD) aralık alma. Aynı dosya iki yerde kullanılır: Supabase'deki "yayin" fonksiyonunda (supabase/yayin.ts ile birlikte) ve tarayıcıda.
 // Görüntü indirilip saklanmaz: klip, yayının oynatma listesinin yalnızca o aralığını gösterir.
 // clips.playback: "https://stream.kick.com/…/master.m3u8#k=baş,son,a,b". baş-son: aralığı içine alan parçalar, a-b: istenen aralık (yayının başından saniye).
+// Görüntü kalitesi seçildiyse adres "…m3u8#q=720#k=…" olur: o boydan büyüğü kullanılmaz.
 
 export class Fail extends Error {}
 const HOST = "stream.kick.com", LONGEST = 3600;
@@ -11,8 +12,8 @@ export function vodLink(text) {
   return m && { slug: m[1].toLowerCase(), id: m[2].toLowerCase(), at: Number(String(text).match(/[?&]t=(\d+)/)?.[1]) || 0 };
 }
 export function cutOf(playback) {
-  const m = /#k=([\d.]+),([\d.]+),([\d.]+),([\d.]+)$/.exec(playback || "");
-  return m && { from: +m[1], to: +m[2], a: +m[3], b: +m[4] };
+  const m = /(?:#q=(\d+))?#k=([\d.]+),([\d.]+),([\d.]+),([\d.]+)$/.exec(playback || "");
+  return m && { from: +m[2], to: +m[3], a: +m[4], b: +m[5], q: +m[1] || 0 };
 }
 /** Klibin asıl gösterilecek bölümü [baş, son]. Yayından alınanlarda iki uçta birkaç saniye pay bulunur, düzenlerken uzatılabilir. */
 export const edges = (c) => { const k = cutOf(c.playback); return k ? [Math.max(0, k.a - k.from), Math.min(c.duration, k.b - k.from)] : [0, c.duration]; };
@@ -37,6 +38,8 @@ export function levels(text, base) {
   const L = text.split(/\r?\n/);
   return L.flatMap((l, i) => { const next = l.startsWith("#EXT-X-STREAM-INF:") && L.slice(i + 1).find((x) => x && !x.startsWith("#")); return next ? [{ info: l.replace(/,(SUBTITLES|CLOSED-CAPTIONS)=("[^"]*"|\w+)/g, ""), url: new URL(next, base).href }] : []; });
 }
+/** Kalitenin boyu: 1080, 720… Bilinmiyorsa 0 */
+export const tall = (info) => { const m = /RESOLUTION=(\d+)x(\d+)/.exec(info); return m ? Math.min(+m[1], +m[2]) : 0; };
 
 // Sayfadaki veri, betiklerin içinde parça parça yazılmış JSON olarak duruyor.
 function details(html, id) {
@@ -77,7 +80,7 @@ export function makeVod(page, db) {
       return { id: d.id, slug: d.channel.slug, name: d.channel.username, title: String(d.title || "").trim().slice(0, 200), start: Date.parse(d.start_time), duration: Number(d.duration) || 0,
         expires: Date.parse(d.original_expires_at) || null, mature: !!d.is_mature, live: !!d.is_live, master: d.recording_url };
     },
-    async add({ url, from, to, title, thumb }) {
+    async add({ url, from, to, title, thumb, q }) {
       const a = Math.floor(Number(from)), b = Math.floor(Number(to));
       if (!(a >= 0 && b > a)) throw new Fail("Bitiş, başlangıçtan sonra olmalı.");
       if (b - a > LONGEST) throw new Fail("Tek seferde en çok 1 saatlik aralık eklenebilir.");
@@ -88,8 +91,9 @@ export function makeVod(page, db) {
       if (need.slice(1).some((p) => p.tags.some((t) => t.startsWith("#EXT-X-DISCONTINUITY")))) throw new Fail("Bu aralığın içinde yayın kopup yeniden başlamış. Kopmanın öncesini ve sonrasını ayrı ayrı ekle.");
       const lo = need[0].at, hi = need.at(-1).at + need.at(-1).dur, n = (x) => +x.toFixed(3);
       const own = typeof thumb === "string" && thumb.length < 120000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(thumb);
-      const row = { id: `vod-${d.id}-${a}-${b}`, streamer_id: d.channel.id, title: String(title || d.title || "").trim().slice(0, 200) || "Yayından bölüm", creator: null, category: d.category?.name ?? null,
-        duration: n(hi - lo), views: 0, created: Date.parse(d.start_time) + a * 1000, mature: !!d.is_mature, thumb: own ? thumb : `https://web.kick.com/api/v1/videos/${d.id}/thumbnail.jpeg`, playback: `${d.recording_url}#k=${n(lo)},${n(hi)},${a},${n(end)}` };
+      const cap = all.some((l) => tall(l.info) === Number(q)) ? Number(q) : 0;
+      const row = { id: `vod-${d.id}-${a}-${b}${cap ? "-" + cap : ""}`, streamer_id: d.channel.id, title: String(title || d.title || "").trim().slice(0, 200) || "Yayından bölüm", creator: null, category: d.category?.name ?? null,
+        duration: n(hi - lo), views: 0, created: Date.parse(d.start_time) + a * 1000, mature: !!d.is_mature, thumb: own ? thumb : `https://web.kick.com/api/v1/videos/${d.id}/thumbnail.jpeg`, playback: `${d.recording_url}${cap ? "#q=" + cap : ""}#k=${n(lo)},${n(hi)},${a},${n(end)}` };
       await db.saveStreamer({ id: d.channel.id, slug: d.channel.slug, name: d.channel.username, avatar: d.avatar, active: false, added: Date.now() }); // varsa olduğu gibi kalır
       await db.saveClips([row]);
       return row;
