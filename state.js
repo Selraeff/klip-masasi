@@ -3,7 +3,7 @@ import { backend, TABLES } from "./backend.js";
 import { span } from "./arac.js";
 import { sweep } from "./drive.js";
 import { edges } from "./yayin.js";
-import { oops, store, uid } from "./ui.js";
+import { oops, pics, setPic, store, uid } from "./ui.js";
 
 export { span };
 export const S = { me: null, clips: new Map(), presence: {}, pcs: [], ready: false }; // pcs: video hazırlamaya açık bilgisayarlar
@@ -39,7 +39,26 @@ export function needClips(ids) {
   })());
 }
 
+// Profil fotoğrafları: sunucuya yalnızca tarihleri sorulur, resimler bu cihazda durur ve değişince yeniden iner.
+for (const [id, f] of Object.entries(store.get("yuz", {}))) setPic(id, f);
+const keepFaces = () => store.set("yuz", Object.fromEntries([...pics].map(([id, { at, pic }]) => [id, { at, pic }])));
+export const forgetFaces = () => { pics.clear(); keepFaces(); };
+async function loadFaces() {
+  const rows = await backend.list("faces", [], "id,at"), need = rows.filter((r) => pics.get(r.id)?.at !== r.at).map((r) => r.id);
+  const fresh = need.length ? await backend.list("faces", [["id", "in", need]]) : [], gone = [...pics.keys()].filter((id) => !rows.some((r) => r.id === id));
+  if (!fresh.length && !gone.length) return;
+  fresh.forEach((r) => setPic(r.id, r)); gone.forEach((id) => pics.delete(id)); keepFaces(); render();
+}
+const facesLater = () => loadFaces().catch((e) => console.warn("Fotoğraflar:", e)); // fotoğraf gelmezse uygulama yine açılır
+/** Kendi fotoğrafını koyar; pic boşsa kaldırır. Olmazsa hata verir, eskisi kalır. */
+export async function saveFace(pic) {
+  const row = { id: S.me, pic, at: Date.now() };
+  if (pic) await backend.upsert("faces", row); else await backend.remove("faces", S.me);
+  setPic(S.me, row); keepFaces(); render();
+}
+
 export async function loadAll() {
+  facesLater();
   const all = await Promise.all(TABLES.map((t) => backend.list(t, t === "activity" ? [["at", "gte", Date.now() - 14 * 86400000]] : [])));
   TABLES.forEach((t, i) => (S[t] = new Map(all[i].map((r) => [r.id, r]))));
   await needClips([...[...S.favs.values(), ...S.items.values(), ...S.ends.values(), ...S.sounds.values(), ...[...S.layers.values()].filter((l) => l.clip_id)].map((r) => r.clip_id), ...[...S.projects.values()].flatMap(ownEnds), ...[...S.packs.values()].flatMap(ownEnds)]);
@@ -48,6 +67,7 @@ export async function loadAll() {
 }
 
 function onChange({ table, type, row }) {
+  if (table === "faces") { if (type !== "DELETE" && !row.pic) return facesLater(); if (pics.get(row.id)?.at !== row.at) { setPic(row.id, row); keepFaces(); render(); } return; }
   if (!S[table] || !TABLES.includes(table)) return;
   if (type === "DELETE") dropLocal(table, row.id);
   else {

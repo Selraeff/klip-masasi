@@ -2,8 +2,8 @@ import { backend, isLocal } from "./backend.js";
 import { addDays, dayOf, dayStart } from "./kick.js";
 import * as editor from "./editor.js";
 import { packPicks, packsSheet } from "./kutuphane.js";
-import { addRoomFav, hide, isRoomList, roomEmoji, roomLabel, roomListId, S, KEEPS, activeStreamers, add, addClips, addFav, clipFavs, connect, del, lengthOf, favChoice, isOn, listFavs, liveFav, meP, needClips, newProject, patch, peopleIn, projectItems, projects, render, setPaint, setTarget, span, streamer, streamerName, target, total, vals, withEnds, workingOn } from "./state.js";
-import { $, ago, clock, closeSheet, count, dayName, esc, face, icon, left, mascot, mb, oops, sheet, sheetOpen, shortDay, store, time, toast, uid, weekday } from "./ui.js";
+import { addRoomFav, forgetFaces, hide, isRoomList, roomEmoji, roomLabel, roomListId, S, KEEPS, activeStreamers, add, addClips, addFav, clipFavs, connect, del, lengthOf, favChoice, isOn, listFavs, liveFav, meP, needClips, newProject, patch, peopleIn, projectItems, projects, render, setPaint, setTarget, span, streamer, streamerName, target, total, vals, withEnds, workingOn } from "./state.js";
+import { $, ago, clock, closeSheet, count, dayName, esc, face, icon, initial, left, mascot, mb, oops, photo, pics, sheet, sheetOpen, shortDay, store, time, toast, uid, weekday } from "./ui.js";
 import { attach, detach } from "./player.js";
 import { addMedia } from "./media.js";
 import { linkSheet } from "./baglanti.js";
@@ -11,6 +11,7 @@ import * as yayinlar from "./yayinlar.js";
 import * as izle from "./izle.js";
 import { edges } from "./yayin.js";
 import { dropOldVideos } from "./studio.js";
+import { faceSheet } from "./yuz.js";
 
 const today = () => dayOf(Date.now());
 // Tarih aralığı {from, to, ta, tb}: ta ilk günün başlangıç, tb son günün bitiş saati ("20:30"); boşsa bütün gün.
@@ -345,7 +346,7 @@ const sortedLists = () => vals("lists").filter((l) => !isRoomList(l.id) || listF
 const personFavs = (pid) => [...new Map(vals("favs").filter((f) => f.added_by === pid && liveFav(f) && S.clips.has(f.clip_id) && !S.hidden.has(f.clip_id)).map((f) => [f.clip_id, f])).values()];
 function drawLists() {
   const ps = vals("people").filter((p) => p.status !== "blocked").sort((a, b) => (b.id === S.me) - (a.id === S.me) || a.created - b.created);
-  part("lists", `${ps.length > 1 ? `<div class="whos">${ps.map((p) => { const n = personFavs(p.id).length; return `<a class="who ${n ? "" : "zero"}" href="#/kisi/${p.id}" aria-label="${esc(p.name)}, ${n} favori"><span class="ring" style="--c:${esc(p.color)}"><b>${esc(p.name[0].toLocaleUpperCase("tr"))}</b><span class="n">${n}</span></span><span class="cut">${p.id === S.me ? "Sen" : esc(p.name)}</span></a>`; }).join("")}</div><div class="dayhead"><h2>Listeler</h2></div>` : ""}<div class="cards">${sortedLists().map((l, k) => {
+  part("lists", `${ps.length > 1 ? `<div class="whos">${ps.map((p) => { const n = personFavs(p.id).length; return `<a class="who ${n ? "" : "zero"}" href="#/kisi/${p.id}" aria-label="${esc(p.name)}, ${n} favori"><span class="ring" style="--c:${esc(p.color)}">${photo(p) || `<b>${initial(p)}</b>`}<span class="n">${n}</span></span><span class="cut">${p.id === S.me ? "Sen" : esc(p.name)}</span></a>`; }).join("")}</div><div class="dayhead"><h2>Listeler</h2></div>` : ""}<div class="cards">${sortedLists().map((l, k) => {
     const fs = listFavs(l.id).sort((a, b) => b.at - a.at), pics = fs.slice(0, 1).map((f) => `<img src="${esc(S.clips.get(f.clip_id).thumb)}" alt="" loading="lazy">`).join("");
     return `<a class="box jar" href="#/liste/${l.id}"><div class="top" style="--c:var(--${["coral", "sky", "mint", "peach", "butter"][k % 5]})">${pics}<span class="emo">${esc(l.emoji)}</span><span class="n">${fs.length} klip</span></div><h3>${esc(l.name)}</h3><p class="small dim">${esc(listSub(l)) || "&nbsp;"}</p></a>`; }).join("")}</div>`);
 }
@@ -367,7 +368,7 @@ function drawFavs(ctx) {
   const rows = favShown(ctx), days = {}, one = F.from && F.from === F.to, prev = set.findLast((d) => !F.from || d < F.from), next = F.from && set.find((d) => d > F.to);
   rows.forEach((c) => (days[dayOf(favTime(c, ctx))] ||= []).push(c));
   const step = (d, side, label) => `<button class="ico" data-a="favRange" data-from="${d || ""}" data-to="${d || ""}" aria-label="${label}" ${d ? "" : `disabled style="opacity:.3"`}>${icon(side)}</button>`;
-  part("list", `<header class="hero"><div class="head"><a class="ico" href="#/favoriler" aria-label="Geri">${icon("left")}</a><h1>${l ? `${esc(l.emoji)} ${esc(l.name)}` : own ? "Senin favorilerin" : `${esc(who.name)} favorileri`}</h1>${l?.owner === S.me ? `<button class="ico" data-a="editList" data-id="${id}" aria-label="Listeyi düzenle">${icon("edit")}</button>` : ""}</div>
+  part("list", `<header class="hero"><div class="head"><a class="ico" href="#/favoriler" aria-label="Geri">${icon("left")}</a>${who && pics.has(id) ? face(who) : ""}<h1>${l ? `${esc(l.emoji)} ${esc(l.name)}` : own ? "Senin favorilerin" : `${esc(who.name)} favorileri`}</h1>${l?.owner === S.me ? `<button class="ico" data-a="editList" data-id="${id}" aria-label="Listeyi düzenle">${icon("edit")}</button>` : ""}</div>
     ${all.length ? `<div class="day favday">${step(prev, "left", "Önceki favori günü")}<button class="title" data-a="favDates">${!F.from ? `<b>Bütün günler</b><span>${set.length} günün favorileri</span>` : one ? `<b>${dayName(F.from)}</b><span>${F.from === t ? "Bugün, " : F.from === addDays(t, -1) ? "Dün, " : ""}${hours(F) || weekday(F.from)}</span>` : `<b>${shortDay(F.from)} – ${shortDay(F.to)}</b><span>${hours(F) || (Date.parse(F.to) - Date.parse(F.from)) / 86400000 + 1 + " gün"}</span>`}</button>${step(next, "right", "Sonraki favori günü")}</div>
     <div class="chips">${hourChip(F, "favNoHours")}<button class="chip" data-a="favRange" data-from="" data-to="" aria-pressed="${!F.from}">Tümü</button>${RANGES().map(([x, a, b]) => `<button class="chip" data-a="favRange" data-from="${a}" data-to="${b}" aria-pressed="${F.from === a && F.to === b && !hours(F)}">${x}</button>`).join("")}<button class="chip" data-a="favDates">Tarih ve saat</button></div>` : ""}</header><div class="in">
     ${sts.length > 1 ? `<div class="whos"><button class="who" data-a="favWho" aria-pressed="${!F.st}"><span class="ring">${icon("team")}<span class="n">${Object.values(n).reduce((x, y) => x + y, 0)}</span></span><span class="cut">Herkes</span></button>${sts.map((x) => `<button class="who ${n[x.id] ? "" : "zero"}" data-a="favWho" data-st="${x.id}" aria-pressed="${F.st === x.id}"><span class="ring"><img src="${esc(x.avatar)}" alt=""><span class="n">${n[x.id] || 0}</span></span><span class="cut">${esc(x.name)}</span></button>`).join("")}</div>` : ""}
@@ -446,10 +447,10 @@ addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installer =
 function drawTeam() {
   const yt = S.settings.get("yt_client_id")?.value, me = meP();
   part("team", `${isLocal ? `<p class="note warn"><b>Deneme modu.</b> Uygulama şu an yalnızca bu bilgisayarda çalışıyor. Telefonlar, internete kurulduktan sonra bağlanabilir.</p>` : ""}
-    <div class="row">${face(me, true)}<div class="grow"><b>${esc(me?.name)}</b><p class="small dim">Bu cihazda açık olan kişi</p></div></div>
+    <button class="mine" data-a="myFace"><span class="pic">${face(me)}<i>${icon("cam")}</i></span><span class="grow"><b class="cut">${esc(me?.name)}</b><span class="small dim">Bu cihazda açık olan kişi</span><span class="do">${pics.has(S.me) ? "Fotoğrafı değiştir" : "Profil fotoğrafı ekle"}</span></span></button>
     <button class="btn main wide" data-a="invite">${icon("team")} Arkadaşını çağır</button>
     ${installer ? `<button class="btn wide" data-a="install">${icon("save")} Uygulama olarak kur</button>` : ""}
-    <div><div class="dayhead"><h2>Kişiler</h2></div><div class="stack" style="gap:8px">${vals("people").filter((p) => p.status !== "blocked").sort((a, b) => a.created - b.created).map((p) => { const at = S.projects.get(workingOn(p.id)[0])?.name; return `<div class="pick">${face(p, isOn(p.id))}<div style="flex:1;min-width:0"><b>${esc(p.name)}</b><p class="small dim cut">${isOn(p.id) ? (at ? esc(at) + " projesinde" : "Çevrimiçi") : "Çevrimdışı"}</p></div></div>`; }).join("")}</div></div>
+    <div><div class="dayhead"><h2>Kişiler</h2></div><div class="stack" style="gap:8px">${vals("people").filter((p) => p.status !== "blocked").sort((a, b) => a.created - b.created).map((p) => { const at = S.projects.get(workingOn(p.id)[0])?.name; return `<div class="pick"${p.id === S.me ? ` data-a="myFace" style="cursor:pointer"` : ""}>${face(p, isOn(p.id))}<div style="flex:1;min-width:0"><b>${esc(p.name)}</b><p class="small dim cut">${isOn(p.id) ? (at ? esc(at) + " projesinde" : "Çevrimiçi") : "Çevrimdışı"}</p></div></div>`; }).join("")}</div></div>
     ${editor.workerBox()}
     <div><div class="dayhead"><h2>Discord</h2></div>${S.rooms.size ? `<button class="pick" data-a="dcOpen"><span style="color:#7d8bff;padding-left:8px">${icon("chat")}</span><span style="flex:1;min-width:0"><b>${S.rooms.size} oda izleniyor</b><br><span class="small dim cut" style="display:block">${esc(roomList().map((r) => "#" + roomLabel(r.name)).join(", "))}</span></span></button>` : `<p class="dim">Henüz oda seçilmedi. Yönetici odaları yönetim panelinden seçince atılan klipler Klipler sayfasında görünür.</p>`}</div>
     <div><div class="dayhead"><h2>YouTube</h2></div><button class="pick" data-a="ytSetup"><span style="color:var(--heart);padding-left:8px">${icon("yt")}</span><span style="flex:1"><b>${yt ? "Doğrudan yükleme açık" : "Doğrudan yüklemeyi aç"}</b><br><span class="small dim">${yt ? "Yükleyen kişi kendi YouTube hesabını seçer." : "Bir kez Google istemci kimliği girilir."}</span></span></button></div>
@@ -713,10 +714,10 @@ const actions = {
     $("#cp").onsubmit = async (e) => { e.preventDefault(); const b = $("#cp .btn.main"); if (b.disabled) return; b.disabled = true; const p = await newProject(e.target.n.value, e.target.fv?.checked ? favs : [], S.packs.get(pack)); await closeSheet(); if (p) location.hash = "#/proje/" + p.id; };
   },
   dropStreamer: (d) => { const s = S.streamers.get(+d.id); patch("streamers", s.id, { active: false }); V.sts.delete(s.id); toast(`${s.name} takipten çıkarıldı`, "Geri al", () => patch("streamers", s.id, { active: true })); },
-  invite: inviteSheet, ytSetup, panelOpen, install: async () => { await installer.prompt(); installer = null; render(); },
+  invite: inviteSheet, myFace: faceSheet, ytSetup, panelOpen, install: async () => { await installer.prompt(); installer = null; render(); },
   pasteLink: () => linkSheet({ done: async (c, open) => { loadClips(); if (!open) return; W = { ids: [c.id], i: 0 }; watch(); toast("Klip olarak eklendi"); } }),
   askDrop: (d) => editor.askDrop(d.id), airClip: (d) => { W = { ids: [d.id], i: 0 }; watch(); },
-  signOut: () => confirmSheet("Çıkılsın mı?", "Kullanıcı adın ve şifrenle yeniden girebilirsin. Projeler ve favoriler silinmez.", "Çık", async () => { await backend.signOut(); location.hash = ""; location.reload(); }),
+  signOut: () => confirmSheet("Çıkılsın mı?", "Kullanıcı adın ve şifrenle yeniden girebilirsin. Projeler ve favoriler silinmez.", "Çık", async () => { await backend.signOut(); forgetFaces(); location.hash = ""; location.reload(); }),
   ...editor.actions, ...yayinlar.actions, ...izle.actions,
 };
 document.addEventListener("click", async (e) => {

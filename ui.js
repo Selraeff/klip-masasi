@@ -17,6 +17,7 @@ const P = {
   smile: '<circle cx="12" cy="12" r="9"/><path d="M8.500 14c1.600 2.600 5.400 2.600 7 0"/><path d="M9 9.500h.01M15 9.500h.01" stroke-width="3"/>', blur: '<path d="M5 5h.01M10 5h.01M15 5h.01M20 5h.01M5 10h.01M20 10h.01M5 15h.01M20 15h.01M5 20h.01M10 20h.01M15 20h.01M20 20h.01" stroke-width="2.500"/><path d="M11 11h.01M14.500 11h.01M11 14.500h.01M14.500 14.500h.01" stroke-width="4"/>',
   over: '<path d="M10 19H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v2"/><rect x="11.500" y="12.500" width="10" height="7.500" rx="2"/>', clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/>', spark: '<path d="M12 3.500l2.200 6.300 6.300 2.200-6.300 2.200L12 20.500l-2.200-6.300L3.500 12l6.300-2.200z"/>',
   full: '<path d="M4 9V5.500A1.500 1.500 0 0 1 5.500 4H9M15 4h3.500A1.500 1.500 0 0 1 20 5.500V9M20 15v3.500a1.500 1.500 0 0 1-1.500 1.500H15M9 20H5.500A1.500 1.500 0 0 1 4 18.500V15"/>',
+  cam: '<path d="M4.500 8H8l1.500-2.500h5L16 8h3.500A1.500 1.500 0 0 1 21 9.500v8a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 17.500v-8A1.500 1.500 0 0 1 4.500 8z"/><circle cx="12" cy="13" r="3.300"/>',
   trans: '<path d="M4 6v12l7-6zM20 6v12l-7-6z"/>',
   note: '<path d="M9 18V6l10-2v12"/><circle cx="6.500" cy="18" r="2.500"/><circle cx="16.500" cy="16" r="2.500"/>',
   chat: '<path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-6l-4.500 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="m10.500 8.500 4 2.500-4 2.500z"/>',
@@ -41,7 +42,15 @@ export const people = (n) => (n < 1e5 ? Math.round(n).toLocaleString("tr-TR") : 
 export const mb = (b) => (b >= 1e9 ? String(+(b / 1e9).toFixed(1)).replace(".", ",") + " GB" : (b ? Math.max(1, Math.round(b / 1e6)) : 0) + " MB");
 export function ago(ms) { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? "az önce" : m < 60 ? m + " dk önce" : m < 1440 ? Math.floor(m / 60) + " sa önce" : dateShort(ms); }
 export function left(ms) { const h = (ms - Date.now()) / 3600000; return h < 1 ? "1 saatten az kaldı" : h < 48 ? Math.round(h) + " saat kaldı" : Math.round(h / 24) + " gün kaldı"; }
-export const face = (p, on) => p ? `<span class="face ${on ? "on" : ""}" style="--c:${esc(p.color)}" title="${esc(p.name)}${on ? " (çevrimiçi)" : ""}">${esc(p.name[0].toLocaleUpperCase("tr"))}</span>` : "";
+/** Profil fotoğrafları: kişi -> { at, pic, url }. Fotoğrafı olmayanın adının ilk harfi görünür. */
+export const pics = new Map();
+export function setPic(id, { at, pic } = {}) {
+  if (!pic) return pics.delete(id);
+  try { pics.set(id, { at, pic, url: URL.createObjectURL(new Blob([Uint8Array.from(atob(pic.split(",")[1]), (c) => c.charCodeAt(0))], { type: "image/jpeg" })) }); } catch { pics.delete(id); }
+}
+export const initial = (p) => esc([...p.name][0].toLocaleUpperCase("tr"));
+export const photo = (p) => (pics.has(p.id) ? `<img src="${pics.get(p.id).url}" alt="">` : "");
+export const face = (p, on) => p ? `<span class="face ${on ? "on" : ""}" style="--c:${esc(p.color)}" title="${esc(p.name)}${on ? " (çevrimiçi)" : ""}">${photo(p) || initial(p)}</span>` : "";
 
 let toastTimer;
 export function toast(text, label, fn) {

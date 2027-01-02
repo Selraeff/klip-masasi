@@ -68,6 +68,7 @@ async function localBackend() {
     job: (what, args) => post("rpc", { name: "job_" + what, args }),
     helping(d) { if (d !== pc) { pc = d; wake?.abort(); } },
     dropProject: (id) => post("rpc", { name: "drop_project", args: { id } }),
+    picture: async (url) => (await fetch("data:application/octet-stream;base64," + (await post("picture", { url })))).blob(),
     list: (t, where = []) => steady(() => db(t, "list", { where })),
     insert: (t, rows) => db(t, "insert", { rows: [rows].flat() }),
     upsert: (t, rows) => db(t, "upsert", { rows: [rows].flat() }),
@@ -108,11 +109,12 @@ async function supabaseBackend() {
   const ok = ({ data, error }) => { if (error) throw fix(error); return data; };
   const ensure = async () => { if (!(await sb.auth.getSession()).data.session) ok(await sb.auth.signInAnonymously()); };
   const call = (name, action, args, lost) => ask(name, { body: { action, ...args } }, lost);
-  const ask = async (name, opts, lost) => {
+  const raw = async (name, opts, lost) => {
     const { data, error } = await sb.functions.invoke(name, opts);
     if (error) { let m; try { m = (await error.context.json()).error; } catch { /* gövde yok */ } throw new Error(m || lost); }
-    return data.data;
+    return data;
   };
+  const ask = async (...a) => (await raw(...a)).data;
   let channel = null, me = null, project = null, pc = null;
   sb.auth.onAuthStateChange((e) => { if (e === "SIGNED_OUT" && me) setTimeout(() => location.reload()); }); // başka sekmede çıkılırsa burası da giriş ekranına döner
   return {
@@ -160,6 +162,7 @@ async function supabaseBackend() {
     discord: (action, args) => call("discord", action, args, "Discord bağlantısına ulaşılamadı."),
     vod: (action, args) => call("yayin", action, args, "Yayın sunucusuna ulaşılamadı. İnternetini kontrol et."),
     air: (action, args) => call("yayin", action, args, "Yayın sunucusuna ulaşılamadı. İnternetini kontrol et."),
+    picture: (url) => raw("yayin", { body: { action: "picture", url } }, "Resme ulaşılamadı. İnternetini kontrol et."), // bağlantıdaki resmin kendisi (Blob)
     speechOn: async () => (await call("yazi", "state", {}, "Altyazı servisine ulaşılamadı.")).on,
     speech: (sound, signal) => ask("yazi", { body: sound, headers: { "Content-Type": "audio/wav" }, signal }, "Altyazı servisine ulaşılamadı. İnternetini kontrol edip yeniden dene."),
     async live(onChange, onReset, onPresence) {
