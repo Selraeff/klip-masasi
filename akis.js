@@ -1,10 +1,11 @@
 // Yayın takibi: kim canlı, kaç kişi izliyor, sohbet ne hızda akıyor. Aynı dosya iki yerde kullanılır: Supabase'deki "yayin" fonksiyonunda (yayin.js ile birlikte) ve deneme modunda tarayıcıda.
 // İzleyici sayısının geçmişini Kick vermez; canlı yayınlar iki dakikada bir sayılıp saklanır. Sohbetin geçmişi Kick'te durur; eski yayınlarda da örnek alınarak bulunur.
 // airs.crowd: [saniye, izleyici (-1: gizli), dakikadaki mesaj (-1: bilinmiyor), kaç saniyeyi kapsadığı, …]. airs.chat: [saniye, dakikadaki mesaj, kaç saniyeyi kapsadığı, …]. Saniyeler yayının başından.
-import { Fail } from "./yayin.js";
+import { Fail, levels, pieces, tall } from "./yayin.js";
+import { seconds } from "./gurultu.js";
 
 export const BEAT = 120000;
-const WEB = "https://web.kick.com/api/v1/", V2 = "https://kick.com/api/v2/channels/", MOST = 260, SCAN = 90 * 60000;
+const WEB = "https://web.kick.com/api/v1/", V2 = "https://kick.com/api/v2/channels/", MOST = 260, SCAN = 90 * 60000, EARS = 150; // EARS: bir çağrıda dinlenen parça; sunucunun işlem süresi sınırlı
 const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const when = (s) => Date.parse(/(Z|[+-]\d\d:?\d\d)$/.test(s || "") ? s : String(s).replace(" ", "T") + "Z");
 const text = (s, n) => String(s || "").trim().slice(0, n) || null;
@@ -40,8 +41,8 @@ export function sums(list, dur) {
   return { chat_avg: +(mass / (all || 1)).toFixed(2), chat_top: +top[1].toFixed(1), chat_at: Math.round(top[0]), mini: tall.map((v, i) => Math.round(((v ?? tall.slice(0, i).findLast((x) => x !== null) ?? 0) / most) * 99)) };
 }
 
-/** get(url) -> {status, json}; db: aşağıda çağrılan işler (canlıda supabase/yayin.ts, denemede akisyerel.js); vod: yayin.js */
-export function makeAir(get, db, vod) {
+/** get(url) -> {status, json}; db: aşağıda çağrılan işler (canlıda supabase/yayin.ts, denemede akisyerel.js); vod: yayin.js; load(url) -> baytlar, dosya yoksa null */
+export function makeAir(get, db, vod, load) {
   async function ask(url, tries = 3) {
     for (let i = 0; ; i++) {
       let r = null; try { r = await get(url); } catch { /* bağlantı koptu ya da süre doldu */ }
@@ -66,14 +67,14 @@ export function makeAir(get, db, vod) {
     return [t, +((own * 60) / secs).toFixed(1), Math.round(secs)];
   }
   /** Yayıncının Kick'te duran bütün yayınları */
-  async function history(s) {
+  async function history(s, only) {
     const list = await ask(`${V2}${s.slug}/videos`); if (!Array.isArray(list)) return null;
-    const rows = list.filter((v) => v.video?.uuid && when(v.start_time)).map((v) => ({
+    const rows = list.filter((v) => v.video?.uuid && when(v.start_time) && (!only || v.video.uuid === only)).map((v) => ({
       id: v.video.uuid, streamer_id: s.id, title: text(v.session_title, 200), category: text(v.categories?.[0]?.name, 80), lang: /turk/i.test(v.language || "") ? "tr" : text(v.language, 20), start: when(v.start_time),
       dur: Math.round((v.duration || 0) / 1000), live: !!v.is_live, open: v.video.status === "public" && !v.video.is_private, mature: !!v.is_mature, views: v.is_live ? null : v.views ?? null, last: v.is_live ? null : v.viewer_count ?? null,
     }));
-    await db.history(s.id, rows);
-    return list.map((v, i) => ({ ...rows[i], count: v.viewer_count })).filter((r) => r.live);
+    await db.history(s.id, rows); const now = new Map(list.map((v) => [v.video?.uuid, v.viewer_count]));
+    return rows.filter((r) => r.live).map((r) => ({ ...r, count: now.get(r.id) }));
   }
   const beatOf = async (sid, x) => { // canlı yayının bu andaki hali
     const at = Math.max(1, Math.round((Date.now() - x.start) / 1000)), r = await rate(sid, x.start, at - 2), v = x.hide ? null : x.count ?? null;
@@ -108,7 +109,7 @@ export function makeAir(get, db, vod) {
       if (Date.now() - t0 < 35000) for (const a of await db.bare(5)) if (Date.now() - t0 < 45000) await fill({ chat: [], crowd: [], ...a }, 18);
       if (await db.claim("sweep", 86400000)) await db.sweep(t0 - 31 * 86400000);
       // Kaydın adresi Kick'in sayfasından 2-3 saniyede bulunuyor; önceden bulunur ki yayın dokununca beklemeden açılsın. "": Kick vermiyor, yeniden bakılmaz.
-      if (Date.now() - t0 < 40000) { let stop = false; await pool(await db.unfound(6), 3, async (a) => { if (stop || !by.has(a.streamer_id)) return; try { await db.save(a.id, { master: (await vod.info({ url: `https://kick.com/${by.get(a.streamer_id).slug}/videos/${a.id}` })).master }); } catch (e) { if (!(e instanceof Fail) || e.later) stop = true; else if (!a.live) await db.save(a.id, { master: "" }); } }); }
+      if (Date.now() - t0 < 40000) { let stop = false; await pool(await db.unfound(6), 3, async (a) => { if (stop) return; if (!by.has(a.streamer_id)) return db.save(a.id, { master: "" }); try { await db.save(a.id, { master: (await vod.info({ url: `https://kick.com/${by.get(a.streamer_id).slug}/videos/${a.id}` })).master }); } catch (e) { if (!(e instanceof Fail) || e.later) stop = true; else if (!a.live) await db.save(a.id, { master: "" }); } }); }
       return { live: now.size + extra.length, scanned: turn.size };
     },
     /** Yayıncının listesini hemen tazeler (profili açılınca) */
@@ -128,6 +129,32 @@ export function makeAir(get, db, vod) {
       const a = await db.one(id), s = a && (await db.slug(a.streamer_id)); if (!s) throw new Fail("Bu yayın artık yok.");
       const d = await vod.info({ url: `https://kick.com/${s}/videos/${id}` }); await db.save(id, { master: d.master });
       return { master: d.master, live: d.live, duration: d.duration };
+    },
+    /** Saniye saniye ses yüksekliği (gurultu.js). Her çağrıda sıradaki parçalar ölçülür; bir kez ölçülen saklanır, sonra herkes hazır bulur. from: çağıranın elinde baştan eksiksiz olan saniye sayısı */
+    async loud({ id, from = 0 }) {
+      const a = await db.one(id); if (!a || a.gone) throw new Fail("Bu yayın artık yok."); let has = await db.loud(id); from = Math.max(0, Math.round(Number(from)) || 0);
+      const send = (busy) => ({ from, curve: (has?.curve || "").slice(from), done: !!has?.done, busy });
+      if (has?.done || !(await db.claim("l:" + id, 60000))) return send(!has?.done);
+      try {
+        has = await db.loud(id); const t0 = Date.now(), word = async (u) => { const b = await load(u); if (!b) throw new Fail("Kick bu yayının kaydını vermiyor."); return new TextDecoder().decode(b); };
+        const master = a.master || (await vod.info({ url: `https://kick.com/${await db.slug(a.streamer_id)}/videos/${id}` })).master, all = levels(await word(master), master).sort((x, y) => tall(x.info) - tall(y.info)), base = all[0]?.url || master; // ses her kalitede aynı, en küçüğü indirilir
+        const list = pieces(await word(base)), total = Math.round(list.length ? list.at(-1).at + list.at(-1).dur : 0), curve = Array.from((has?.curve || "").padEnd(total, " ")), first = (p) => Math.max(0, Math.ceil(p.at - 0.5));
+        const todo = list.filter((p) => first(p) < curve.length && curve[first(p)] === " "), part = (a.live ? todo.reverse() : todo).slice(0, EARS); let bad = 0, n = 0; // süren yayında son dakikalar önce
+        const keep = async (done) => { has = { id, curve: curve.join(""), done }; await db.saveLoud(has); };
+        await pool(part, 12, async (p) => {
+          if (bad > 5 || Date.now() - t0 > 20000) return; let b; try { b = await load(new URL(p.line, base).href); } catch { bad++; return; } // b null: parça Kick'te yok, sessiz sayılır
+          for (const [s, c] of seconds(b, p.at, p.dur)) if (s < curve.length) curve[s] = c; if (++n % 60 === 0) await keep(false);
+        });
+        await keep(!curve.includes(" ") && !a.live && Date.now() > a.start + (a.dur + 900) * 1000); return send(false);
+      } finally { await db.free("l:" + id); }
+    },
+    /** Klibin alındığı yayın ve klibin oradaki saniyesi */
+    async where({ id }) {
+      if (!/^clip_\w{10,40}$/.test(id || "")) throw new Fail("Bu klibin yayını bilinmiyor.");
+      const c = (await ask(`${WEB}clips/${id}`))?.data, v = c?.video; if (!c) throw new Fail("Kick bu klibin bilgisini vermedi. Biraz sonra yeniden dene.");
+      let a = v?.id && (await db.one(v.id)); if (v?.id && !a && c.channel?.slug) { const ours = (await db.team()).some((x) => x.id === c.channel.id); await history({ id: c.channel.id, slug: c.channel.slug }, ours ? null : v.id); a = await db.one(v.id); }
+      if (!a || a.gone) throw new Fail("Bu klibin yayın kaydı Kick'te artık yok.");
+      return { id: a.id, at: Math.max(0, Math.floor(v.offset) || 0) };
     },
   };
 }

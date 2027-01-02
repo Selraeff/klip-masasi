@@ -19,7 +19,8 @@ export function cutOf(playback) {
 export const edges = (c) => { const k = cutOf(c.playback); return k ? [Math.max(0, k.a - k.from), Math.min(c.duration, k.b - k.from)] : [0, c.duration]; };
 export const inside = (at, dur, k) => at + dur > k.from + 0.05 && at < k.to - 0.05;
 
-function pieces(text) {
+/** Oynatma listesindeki parçalar: [{line: adres, at: başladığı saniye, dur}] */
+export function pieces(text) {
   const out = []; let tags = [], dur = 0, at = 0;
   for (const line of text.split(/\r?\n/)) {
     if (line.startsWith("#EXTINF:")) { dur = parseFloat(line.slice(8)); tags.push(line); }

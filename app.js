@@ -247,7 +247,7 @@ function heart(c) {
 }
 const inTarget = (id) => { const t = target(); return t && vals("items").some((i) => i.project_id === t.id && i.clip_id === id); };
 const goneBtn = (id, title) => `<button class="gone" data-a="gone" data-id="${esc(id)}" aria-label="${esc(title)} klibini sil"><span>${icon("x")}</span></button>`;
-const isVod = (c) => c.id.startsWith("vod-");
+const isVod = (c) => c.id.startsWith("vod-"), aired = (c) => isVod(c) || (c.id.startsWith("clip_") && Date.now() - c.created < 31 * 86400000); // aired: yayının kaydı Kick'te durabilir
 export function card(c, ctx = "", top = "", post = null) {
   const many = V.from !== V.to || ctx, at = post?.at ?? favTime(c, ctx);
   return `<article class="clip ${top ? "top" : ""} ${seen.has(c.id) ? "seen" : ""}"><div class="pic"><button class="thumb" data-a="watch" data-id="${c.id}" data-ctx="${ctx}" aria-label="${esc(c.title)} klibini izle"><img src="${esc(c.thumb)}" alt="" loading="lazy">${c.mature ? '<span class="tag m">18+</span>' : ""}<span class="tag">${time(lengthOf(c))}</span>${top ? `<span class="crown">${top}</span>` : ""}</button>${ctx ? "" : goneBtn(c.id, c.title)}</div>
@@ -467,7 +467,7 @@ function watch() {
     <div class="row"><img class="ava" src="${esc(streamer(c)?.avatar)}" alt=""><p class="grow small"><b>${esc(streamerName(c))}</b>${streamer(c)?.rp ? ` · ${esc(streamer(c).rp)}` : ""}<br><span class="dim">${dayName(dayOf(c.created))} ${clock(c.created)} · ${isVod(c) ? "yayından alındı" : count(c.views) + " izlenme"}${c.category ? " · " + esc(c.category) : ""}${c.creator ? " · klipleyen " + esc(c.creator) : ""}${c.source ? " · Discord #" + esc(roomLabel(c.source)) : ""}</span></p><a class="ico" href="https://kick.com/${esc(streamer(c)?.slug)}/${isVod(c) ? `videos/${c.id.slice(4, 40)}?t=${c.id.split("-").at(-2)}` : "clips/" + c.id}" target="_blank" rel="noopener" aria-label="Kick'te aç">${icon("link")}</a></div>
     <div id="wact"></div><div class="two"><button class="btn" data-a="step" data-n="-1" ${W.i ? "" : "disabled"}>${icon("left")} Önceki</button><button class="btn" data-a="step" data-n="1" ${W.i < W.ids.length - 1 ? "" : "disabled"}>Sonraki ${icon("right")}</button></div>`,
     unlive);
-  live(() => { const el = $("#wact"); if (!el) return; const html = `<div class="row">${heart(c)}<button class="btn main" style="flex:1" data-a="toProject" data-id="${c.id}">${icon(inTarget(c.id) ? "check" : "plus")} ${inTarget(c.id) ? "Projede var, yine ekle" : target() ? esc(target().name) + " projesine ekle" : "Projeye ekle"}</button></div>`; if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; } });
+  live(() => { const el = $("#wact"); if (!el) return; const html = `<div class="row">${heart(c)}<button class="btn main" style="flex:1" data-a="toProject" data-id="${c.id}">${icon(inTarget(c.id) ? "check" : "plus")} ${inTarget(c.id) ? "Projede var, yine ekle" : target() ? esc(target().name) + " projesine ekle" : "Projeye ekle"}</button></div>${aired(c) ? `<button class="btn wide" style="margin-top:10px" data-a="clipAir" data-id="${c.id}">${icon("live")} Yayını uygulamada aç</button>` : ""}`; if (el.dataset.h !== html) { el.dataset.h = html; el.innerHTML = html; } });
   const v = $("#sheet video"), [a, b] = edges(c);
   if (isVod(c)) { v.addEventListener("loadedmetadata", () => { v.currentTime = a; }, { once: true }); let end = true; v.ontimeupdate = () => { if (end && v.currentTime >= b) { end = false; v.pause(); } else if (v.currentTime < b - 0.5) end = true; }; } // uçlardaki pay kendiliğinden oynamasın
   attach(v, c.playback, () => $("#noplay")?.classList.remove("hide"));
@@ -693,6 +693,11 @@ const actions = {
     // Discord'dan gelen klip, odasının ortak listesine gider.
     const list = room ? await addRoomFav(room, d.id, keep) : (await addFav(c.list.id, d.id, keep)) && c.list;
     if (list) toast(`${list.name}: ${keep ? KEEPS.find((k) => k[1] === keep)[0].toLowerCase() : "süresiz"}`, "Değiştir", () => favSheet(d.id));
+  },
+  clipAir: async (d, el) => { // yayının kaydı, klibin alındığı andan
+    const was = el.innerHTML; el.disabled = true; el.innerHTML = '<i class="busy"></i> Yayın bulunuyor';
+    try { const to = isVod(S.clips.get(d.id)) ? { id: d.id.slice(4, 40), at: +d.id.split("-").at(-2) } : await backend.air("where", { id: d.id }); if (!el.isConnected) return; await closeSheet(); izle.openAt(to.id, to.at); toast("Klibin alındığı andan başlıyor"); }
+    catch (e) { el.disabled = false; el.innerHTML = was; oops(e); }
   },
   toProject: async (d) => { const t = target(); if (!t) return pickProject([d.id]); if (inTarget(d.id)) return pickProject([d.id]); if (await addClips(t.id, [d.id])) toast(`${t.name} projesine eklendi`); },
   pickProject: () => pickProject(), findStreamer, editRole: (d) => editRole(d.id, +d.st), giveRoles: (d) => giveRoles(+d.id), profile: (d) => profile(+d.id),

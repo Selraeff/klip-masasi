@@ -196,6 +196,10 @@ export function note(pid, text) {
 const habitId = () => "isim:" + S.me;
 export const nameHabit = () => { try { const { tpl, secs, logo, size, x, y } = JSON.parse(S.settings.get(habitId()).value); return JSON.parse(JSON.stringify({ tpl, secs, logo, size, x, y })); } catch { return null; } };
 export const saveNameHabit = (card) => add("settings", { id: habitId(), value: JSON.stringify(card) });
+// Kişinin yayın ekranında görmek istemediği veriler; hesabına kaydolur, her yayında ve her cihazında geçer.
+const hideId = () => "veri:" + S.me;
+export const unseen = () => { try { return new Set(JSON.parse(S.settings.get(hideId()).value).off); } catch { return new Set(); } };
+export const saveUnseen = (off) => add("settings", { id: hideId(), value: JSON.stringify({ off: [...off] }) });
 // pack: kütüphaneden seçilen intro ve outro. Kendi introsu varken ortak introya eklenen ses çalmaz.
 export async function newProject(name, clipIds = [], pack = null) {
   const now = Date.now(), p = { id: uid(), name: name.trim().slice(0, 80) || "Yeni proje", owner: S.me, created: now, updated: now, format: "16:9", card: nameHabit(), fade: false, level: true };

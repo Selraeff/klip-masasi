@@ -1,9 +1,10 @@
 // Yayın ekranı: canlı ya da bitmiş yayını izleme, sohbet ve izleyici çizelgesinde gezinme, öne çıkan anlar ve kesit alma.
 import { backend } from "./backend.js";
 import { chunk, middle, talk } from "./akis.js";
+import { louder, shouts } from "./gurultu.js";
 import { boxes, gradeHtml, picture, ranger, words } from "./kirp.js";
 import { attach, BEHIND, choose, datesOf, detach, grades, rest, snap, wake, warm } from "./player.js";
-import { S, render, target } from "./state.js";
+import { S, render, saveUnseen, target, unseen } from "./state.js";
 import { address, alive, freshen, freshOf, known, nowOf, paint, signals, SAY, thumbOf, times } from "./yayinlar.js";
 import { $, clock, count, dateShort, dayName, esc, icon, oops, people, sheet, store, toast } from "./ui.js";
 import { dayOf } from "./kick.js";
@@ -15,8 +16,13 @@ const two = (x) => String(x).padStart(2, "0");
 export const hms = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 3600)}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}`; };
 const fast = (r) => (r >= 10 ? count(Math.round(r)) : r.toFixed(1).replace(".", ",").replace(",0", ""));
 
-let X = null; // açık yayın: {id, a: satır, v, up: oynamaya başladı, chat: [[baş, son, hız]], crowd: [[yer, izleyici]], clips, moms, C: kesit, span: çizelgede görünen süre (0: tümü)}
+let X = null; // açık yayın: {id, a: satır, v, up: oynamaya başladı, chat: [[baş, son, hız]], crowd: [[yer, izleyici]], curve ve loud: ses yüksekliği ve bağırmalar (gurultu.js), clips, moms, C: kesit, span: çizelgede görünen süre (0: tümü)}
 const left = new Map(); // eski yayında kalınan yer: başka kayda geçip dönünce oradan sürer
+// Görünen veriler, çizelgedeki sırasıyla. Kapatılan veri çizelgede, anlarda ve sayılarda görünmez.
+const KINDS = [["chat", "Sohbet"], ["loud", "Bağırma"], ["crowd", "İzleyici"], ["clips", "Klipler"]], sees = (k) => !unseen().has(k);
+let jump = null; // klipten gelindi: {id, at: klibin alındığı saniye, from: dönülecek sayfa}
+/** Yayını istenen andan açar */
+export function openAt(id, at) { if (X?.id === id) return seek(at, true); jump = { id, at, from: location.hash }; location.hash = "#/yayin/" + id; }
 const row = () => X?.a, who = () => S.streamers.get(row()?.streamer_id), onAir = () => !!row() && alive(row());
 
 // ---- videodaki yer <-> yayının saati ----
@@ -32,17 +38,19 @@ const here = () => X.want ?? X.v?.currentTime ?? 0;
 function shape(keep) {
   const a = X.a; X.chat = talk(a).map(([t, r, w]) => [place(t - w), place(t), r]); X.crowd = chunk(a.crowd, 4).filter((x) => x[1] >= 0).map((x) => [place(x[0]), x[1]]);
   const f = onAir() && freshOf(a); if (f && f.v !== null) X.crowd.push([place((f.at - a.start) / 1000), f.v]); // çizgi şu ana kadar uzar
-  if (!keep || !X.moms.length) X.moms = moments(X.chat, X.crowd, X.clips.map((c) => { const b = place((c.created - a.start) / 1000 - 4); return { ...c, a: Math.max(0, b - c.duration), b }; }), total());
+  if (!keep || !X.moms.length) X.moms = moments({ chat: sees("chat") ? X.chat : [], crowd: sees("crowd") ? X.crowd : [], loud: (sees("loud") && (!X.ear || X.loud?.known > total() * 0.97) && X.loud?.list) || [], /* dinleme sürerken liste elin altından kaymasın, bitince eklenir */ clips: !sees("clips") ? [] : X.clips.map((c) => { const b = place((c.created - a.start) / 1000 - 4); return { ...c, a: Math.max(0, b - c.duration), b }; }) }, total());
 }
 const chatAt = (p) => { let best = null, d = Infinity; for (const c of X.chat) { const k = p < c[0] ? c[0] - p : p > c[1] ? p - c[1] : 0; if (k < d) { d = k; best = c; if (!k) break; } } return best && d < 300 ? best[2] : null; };
 const crowdAt = (p) => { const l = X.crowd, i = l.findIndex((x) => x[0] >= p); if (!l.length || (i === 0 && l[0][0] - p > 180)) return null; if (i <= 0) return p - l.at(-1)[0] > 300 && !i ? null : (i ? l.at(-1) : l[0])[1]; const [a, b] = [l[i - 1], l[i]]; return Math.round(a[1] + ((b[1] - a[1]) * (p - a[0])) / (b[0] - a[0] || 1)); };
 
-/** Öne çıkan anlar: sohbetin hızlandığı, izleyicinin en çok olduğu ya da sıçradığı, izleyenlerin klip aldığı yerler. Birbirine yakın olanlar birleşir. */
-export function moments(chat, crowd, clips, dur) {
+/** Öne çıkan anlar: sohbetin hızlandığı, yayıncının bağırdığı, izleyicinin en çok olduğu ya da sıçradığı, izleyenlerin klip aldığı yerler. Birbirine yakın olanlar birleşir. */
+export function moments({ chat, crowd, loud, clips }, dur) {
   const found = [], apart = (list, p, gap) => list.every((x) => Math.abs(x.p - p) > gap), base = Math.max(1, middle(chat.map((c) => c[2])));
   const hot = chat.map(([a, b, r]) => { const near = chat.filter((c) => Math.abs(c[1] - b) < 1200).map((c) => c[2]); return { p: (a + b) / 2, r, x: r / Math.max(near.length > 4 ? middle(near) : base, base * 0.5, 2) }; }).filter((h) => h.x >= 1.8 && h.r >= 8).sort((a, b) => b.x * Math.sqrt(b.r) - a.x * Math.sqrt(a.r));
   const peaks = []; for (const h of hot) if (peaks.length < 6 && apart(peaks, h.p, 180)) peaks.push(h);
   for (const h of peaks) found.push({ p: h.p, from: h.p - 30, to: h.p + 15, score: h.x, why: `Sohbet ${times(h.x)} kat hızlandı` });
+  const cries = []; for (const s of loud) if (cries.length < 6 && cries.every((c) => Math.abs(c.i - s.i) > 180)) cries.push(s);
+  for (const s of cries) found.push({ p: s.i, from: s.i - 12, to: s.i + 12, score: 1.4 + s.x / 4, why: `Bağırdı, sesi normalinin ${times(louder(s.up))} katı` });
   if (crowd.length > 4) {
     const top = crowd.reduce((a, b) => (b[1] > a[1] ? b : a)), low = Math.min(...crowd.map((x) => x[1])); if (top[1] > low * 1.15) found.push({ p: top[0], from: top[0] - 40, to: top[0] + 20, score: 2.5, why: `En kalabalık an, ${people(top[1])} kişi` });
     let best = null; for (let i = 1; i < crowd.length; i++) { const was = crowd[Math.max(0, i - 4)]; if (was[1] > 0 && crowd[i][0] - was[0] < 900 && crowd[i][1] - was[1] >= 15 && crowd[i][1] / was[1] > (best?.x || 1.35)) best = { x: crowd[i][1] / was[1], a: was, b: crowd[i] }; }
@@ -51,26 +59,40 @@ export function moments(chat, crowd, clips, dur) {
   const groups = []; for (const c of [...clips].sort((x, y) => x.a - y.a)) { const g = groups.at(-1); if (g && c.a < g.b + 30) { g.list.push(c); g.b = Math.max(g.b, c.b); } else groups.push({ list: [c], b: c.b }); }
   for (const g of groups.map((g) => ({ ...g, top: g.list.reduce((x, y) => (y.views > x.views ? y : x)), views: g.list.reduce((s, c) => s + c.views, 0) })).sort((x, y) => y.list.length - x.list.length || y.views - x.views).slice(0, 5)) found.push({ p: g.top.a + 5, from: g.top.a, to: g.top.b, score: 1 + g.list.length * 0.8 + Math.log10(1 + g.views) / 2, why: g.list.length > 1 ? `İzleyenler ${g.list.length} klip aldı` : "İzleyen biri klip aldı", title: g.top.title });
   const out = []; for (const f of found.sort((a, b) => b.score - a.score)) { const same = out.find((o) => Math.abs(o.p - f.p) < 100); if (same) { if (!same.why.includes(f.why)) same.why.push(f.why); same.title ||= f.title; same.score += f.score * 0.5; } else out.push({ ...f, why: [f.why] }); }
-  return out.filter((m) => m.p >= 0 && m.p <= dur + 60).sort((a, b) => b.score - a.score).slice(0, 8).map((m) => ({ ...m, from: Math.max(0, Math.round(m.from)), to: Math.max(5, Math.round(Math.min(m.to, dur))) }));
+  return out.filter((m) => m.p >= 0 && m.p <= dur + 60).sort((a, b) => b.score - a.score).slice(0, 10).map((m) => ({ ...m, from: Math.max(0, Math.round(m.from)), to: Math.max(5, Math.round(Math.min(m.to, dur))) }));
 }
 
 // ---- çizelge ----
 const STEPS = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800];
 const tickName = (s) => (s % 3600 ? (s >= 3600 ? `${Math.floor(s / 3600)} sa ${Math.round((s % 3600) / 60)}` : `${Math.round(s / 60)} dk`) : s ? `${s / 3600} sa` : "0");
-/** Üstte sohbet çubukları, altta izleyici çizgisi; ikisi aynı zaman ekseninde. */
-function plot(w, lo, hi, { tall = 52, crowd = true } = {}) {
-  const x = (p) => ((p - lo) / (hi - lo)) * w, cols = Math.max(20, Math.floor(w / 6)), step = (hi - lo) / cols, val = Array.from({ length: cols }, (_, i) => { const a = lo + i * step, b = a + step; let m = 0, n = 0; for (const c of X.chat) { const k = Math.min(b, c[1]) - Math.max(a, c[0]); if (k > 0) { m += c[2] * k; n += k; } } return n > step * 0.02 ? m / n : a < total() ? chatAt(a + step / 2) : null; });
-  const most = Math.max(1, ...val.filter((v) => v !== null)), mark = X.moms.filter((m) => m.why.some((y) => y.startsWith("Sohbet"))), base = tall + 4;
-  const ticks = []; const s = STEPS.find((k) => (hi - lo) / k <= (w < 500 ? 4.5 : 8)) || 14400; for (let t = Math.ceil((lo + 1) / s) * s; t < hi - s * 0.15; t += s) ticks.push(t);
-  let h = base, out = ticks.map((t) => `<path class="tick" d="M${x(t).toFixed(1)} 0V%H"/>`).join("") + val.map((v, i) => { if (v === null) return ""; const k = Math.max(2, (v / most) * tall), a = lo + i * step; return `<rect class="${mark.some((m) => m.p >= a - step && m.p < a + step * 2) ? "hi" : ""}" x="${(i * (w / cols) + 1).toFixed(1)}" y="${(base - k).toFixed(1)}" width="${(w / cols - 2).toFixed(1)}" height="${k.toFixed(1)}" rx="2"/>`; }).join("");
-  const see = X.crowd.filter((c) => c[0] >= lo && c[0] <= hi); // kesilen uçlar ara değerle tamamlanır
-  if (see.length) { const i = X.crowd.indexOf(see[0]), j = X.crowd.indexOf(see.at(-1)); if (i > 0 && X.crowd[i][0] - X.crowd[i - 1][0] < 900) see.unshift([lo, crowdAt(lo)]); if (j < X.crowd.length - 1 && X.crowd[j + 1][0] - X.crowd[j][0] < 900) see.push([hi, crowdAt(hi)]); }
-  if (crowd) {
-    const top = base + 30; h = top + (see.length > 1 ? 56 : 14);
-    if (see.length > 1) { const mx = Math.max(...see.map((c) => c[1]), 1), y = (v) => top + 48 - (v / mx) * 44, line = see.map((c, i) => `${i && c[0] - see[i - 1][0] < 900 ? "L" : "M"}${x(c[0]).toFixed(1)} ${y(c[1]).toFixed(1)}`).join(""), best = see.reduce((a, b) => (b[1] > a[1] ? b : a));
-      if (!see.some((c, i) => i && c[0] - see[i - 1][0] >= 900)) out += `<path class="wash" d="${line}L${x(see.at(-1)[0]).toFixed(1)} ${top + 48}L${x(see[0][0]).toFixed(1)} ${top + 48}Z"/>`; out += `<path class="line" d="${line}"/><circle class="dot1" cx="${Math.min(w - 5, Math.max(5, x(best[0]))).toFixed(1)}" cy="${y(best[1]).toFixed(1)}" r="4"/>`; }
+/** Açık veriler üstten alta: sohbet ve bağırma çubukları, izleyici çizgisi; hepsi aynı zaman ekseninde. cut: kesit penceresi, tek sıra. -> {svg, rows: [{k, top, most}], ticks} */
+function plot(w, lo, hi, cut) {
+  const x = (p) => ((p - lo) / (hi - lo)) * w, cols = Math.max(20, Math.floor(w / 6)), step = (hi - lo) / cols, each = (f) => Array.from({ length: cols }, (_, i) => f(lo + i * step, lo + (i + 1) * step)), rows = []; let y = 4, out = "";
+  const row = (k, tall, more = {}) => { if (rows.length) y += 30; rows.push({ k, top: y, ...more }); y += tall; }, L = X.loud;
+  const sticks = (val, tall, most, hot, pow = 1) => val.map((v, i) => { if (v === null) return ""; const h = Math.max(2, Math.min(1, v / most) ** pow * tall); return `<rect class="${hot(lo + i * step, lo + (i + 1) * step) ? "hi" : ""}" x="${(i * (w / cols) + 1).toFixed(1)}" y="${(y - h).toFixed(1)}" width="${(w / cols - 2).toFixed(1)}" height="${h.toFixed(1)}" rx="2"/>`; }).join("");
+  const talkRow = (tall) => {
+    const val = each((a, b) => { let m = 0, n = 0; for (const c of X.chat) { const k = Math.min(b, c[1]) - Math.max(a, c[0]); if (k > 0) { m += c[2] * k; n += k; } } return n > step * 0.02 ? m / n : a < total() ? chatAt((a + b) / 2) : null; }), most = Math.max(1, ...val.filter((v) => v !== null)), mark = X.moms.filter((m) => m.why.some((s) => s.startsWith("Sohbet")));
+    row("chat", X.chat.length ? tall : 6, { most }); out += `<g class="chat">${sticks(val, tall, most, (a, b) => mark.some((m) => m.p >= a - step && m.p < b + step))}</g>`;
+  };
+  const loudRow = (tall, add) => {
+    const val = each((a, b) => { let m = null; for (let i = Math.max(0, Math.floor(a)), to = Math.min(L?.lift.length || 0, Math.max(Math.floor(a) + 1, Math.floor(b))); i < to; i++) if (L.lift[i] !== null && (m === null || L.lift[i] > m)) m = L.lift[i]; return m === null ? null : Math.max(0, m + add); }), mark = (L?.list || []).filter((s) => s.i >= lo && s.i < hi).slice(0, 6); // görünen aralığın en belirgin bağırmaları parlak
+    row("loud", L?.known ? tall : 6); out += `<g class="p-loud">${sticks(val, tall, Math.max(13, ...(L?.list || []).map((s) => s.up)) + add, (a, b) => mark.some((s) => s.i + 3 > a && s.i < b), 1.5)}</g>`;
+  };
+  if (cut) { if (sees("loud") && L?.lift.slice(Math.floor(lo), Math.ceil(hi)).some((v) => v !== null)) loudRow(64, 14); else if (sees("chat") && X.chat.length) talkRow(64); else y += 64; }
+  else {
+    if (sees("chat")) talkRow(52); if (sees("loud")) loudRow(40, 0);
+    if (sees("crowd")) {
+      const see = X.crowd.filter((c) => c[0] >= lo && c[0] <= hi); // kesilen uçlar ara değerle tamamlanır
+      if (see.length) { const i = X.crowd.indexOf(see[0]), j = X.crowd.indexOf(see.at(-1)); if (i > 0 && X.crowd[i][0] - X.crowd[i - 1][0] < 900) see.unshift([lo, crowdAt(lo)]); if (j < X.crowd.length - 1 && X.crowd[j + 1][0] - X.crowd[j][0] < 900) see.push([hi, crowdAt(hi)]); }
+      const some = see.length > 1, mx = Math.max(...see.map((c) => c[1]), 1); row("crowd", some ? 50 : 6, { most: some ? mx : null }); const top = rows.at(-1).top, at = (v) => top + 48 - (v / mx) * 44;
+      if (some && see[0][0] > lo + step) out += `<path class="none" d="M0 ${top + 48}H${(x(see[0][0]) - 5).toFixed(1)}"/>`; // sayım başlamadan önceki bölüm
+      if (some) { const line = see.map((c, i) => `${i && c[0] - see[i - 1][0] < 900 ? "L" : "M"}${x(c[0]).toFixed(1)} ${at(c[1]).toFixed(1)}`).join(""), best = see.reduce((a, b) => (b[1] > a[1] ? b : a));
+        if (!see.some((c, i) => i && c[0] - see[i - 1][0] >= 900)) out += `<path class="wash" d="${line}L${x(see.at(-1)[0]).toFixed(1)} ${top + 48}L${x(see[0][0]).toFixed(1)} ${top + 48}Z"/>`; out += `<path class="line" d="${line}"/><circle class="dot1" cx="${Math.min(w - 5, Math.max(5, x(best[0]))).toFixed(1)}" cy="${at(best[1]).toFixed(1)}" r="4"/>`; }
+    }
+    if (!rows.length) y += 30;
   }
-  return { svg: `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true">${out.replaceAll("%H", h)}</svg>`, most, see, ticks: ticks.map((t) => `<span style="left:${((t - lo) / (hi - lo)) * 100}%">${tickName(t)}</span>`).join(""), h, crowdTop: base + 30 };
+  const h = y + (cut ? 0 : 6), ticks = [], s = STEPS.find((k) => (hi - lo) / k <= (w < 500 ? 4.5 : 8)) || 14400; for (let t = Math.ceil((lo + 1) / s) * s; t < hi - s * 0.15; t += s) ticks.push(t);
+  return { svg: `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true">${ticks.map((t) => `<path class="tick" d="M${x(t).toFixed(1)} 0V${h}"/>`).join("")}${out}</svg>`, rows, ticks: ticks.map((t) => `<span style="left:${((t - lo) / (hi - lo)) * 100}%">${tickName(t)}</span>`).join("") };
 }
 const frame = () => { const d = total(); if (!X.span || X.span >= d) return [0, d]; const at = X.mid ?? here(), lo = Math.max(0, Math.min(d - X.span, at - X.span / 2)); return [lo, lo + X.span]; };
 const noCrowd = () => (X.a.hide ? "Yayıncı izleyici sayısını gizliyor." : onAir() ? "İzleyici sayısı iki dakikada bir eklenir, birazdan görünür." : X.a.views ? `Bu yayının izleyici geçmişi kaydedilmemiş; Kick yalnızca toplamı veriyor: ${count(X.a.views)} izlenme.` : "Bu yayının izleyici geçmişi kaydedilmemiş.");
@@ -78,8 +100,13 @@ function drawChart() {
   const el = $("#aplot"); if (!el || X.C) return; const w = Math.round(el.clientWidth); if (!w) return;
   const [lo, hi] = (X.win = frame()), p = plot(w, lo, hi), d = total();
   el.querySelector(".pl").innerHTML = p.svg; el.querySelector(".tk").innerHTML = p.ticks;
-  $("#achat").innerHTML = X.chat.length ? `<b>Sohbet</b><span>en hızlı dakikada ${fast(p.most)} mesaj</span>` : `<b>Sohbet</b><span>${X.busy ? '<i class="busy"></i> Çıkarılıyor' : "Bu yayında sohbet kaydı yok"}</span>`;
-  const c = $("#acrowd"); c.style.top = p.crowdTop - 24 + "px"; c.innerHTML = p.see.length > 1 ? `<b>İzleyici</b><span>en çok ${people(Math.max(...p.see.map((x) => x[1])))} kişi</span>` : `<b>İzleyici</b><span>${noCrowd()}</span>`;
+  const wait = '<i class="busy"></i>', L = X.loud, full = Math.round(d), say = {
+    chat: (r) => (X.chat.length ? `en hızlı dakikada ${fast(r.most)} mesaj` : X.busy ? wait + " Çıkarılıyor" : "Bu yayında sohbet kaydı yok"),
+    loud: () => (X.ear && (L?.known || 0) < full * 0.97 ? `${wait} Dinleniyor, %${Math.min(99, Math.round(((L?.known || 0) / full) * 100))}` : !L?.known ? (X.ear ? wait + " Dinleniyor" : X.deaf ? "Ses şu an ölçülemedi" : "Bu yayının sesi ölçülemiyor") : L.list.length ? `en çok, normal sesinin ${times(louder(Math.max(...L.list.map((s) => s.up))))} katı` : "Bağırma yok, sesi hep aynı düzeyde"),
+    crowd: (r) => (r.most !== null ? `en çok ${people(r.most)} kişi${X.crowd[0][0] > Math.max(600, lo) ? " · başı kaydedilmemiş" : ""}` : X.crowd.length > 1 ? "bu aralıkta sayılmamış" : noCrowd()),
+  };
+  set($("#alabs"), p.rows.map((r, i) => `<div class="plab" style="top:${i ? r.top + 16 : 0}px"><b>${KINDS.find((k) => k[0] === r.k)[1]}</b><span>${say[r.k](r)}</span></div>`).join(""));
+  set($("#asee"), KINDS.map(([k, n]) => `<button type="button" class="see s-${k}" data-see="${k}" aria-pressed="${sees(k)}"><i></i>${n}</button>`).join(""));
   el.querySelector(".pins").innerHTML = X.moms.map((m, i) => (m.p < lo || m.p > hi ? "" : `<i style="left:${((m.p - lo) / (hi - lo)) * 100}%">${i + 1}</i>`)).join("");
   const s = $("#aspan"); if (s) s.innerHTML = [[0, "Tümü"], [3600, "1 saat"], [600, "10 dk"]].filter(([k]) => !k || k < d * 0.8).map(([k, n]) => `<button class="chip" data-span="${k}" aria-pressed="${X.span === k}">${n}</button>`).join("");
   head();
@@ -87,7 +114,7 @@ function drawChart() {
 /** Çizelgedeki ve videonun altındaki an bilgisi */
 function head() {
   const at = here(), d = total(), c = chatAt(at), el = $("#anow"); if (!el) return;
-  const live = onAir(), edge = live && X.v && d - at < BEHIND + 40, v = edge ? nowOf(X.a) : crowdAt(at), html = `<b class="num">${hms(at)}</b>${edge ? "" : `<span>saat ${clock(wall(at))}</span>`}${c !== null && X.chat.length ? `<span class="k chat">${icon("chat")} ${fast(c)}/dk</span>` : ""}${v !== null ? `<span class="k crowd">${icon("user")} ${edge ? `${people(v)} izliyor` : `${live ? "o an " : ""}${people(v)}`}</span>` : ""}`;
+  const live = onAir(), edge = live && X.v && d - at < BEHIND + 40, v = !sees("crowd") ? null : edge ? nowOf(X.a) : crowdAt(at), html = `<b class="num">${hms(at)}</b>${edge ? "" : `<span>saat ${clock(wall(at))}</span>`}${c !== null && X.chat.length && sees("chat") ? `<span class="k chat">${icon("chat")} ${fast(c)}/dk</span>` : ""}${v !== null ? `<span class="k crowd">${icon("user")} ${edge ? `${people(v)} izliyor` : `${live ? "o an " : ""}${people(v)}`}</span>` : ""}`;
   set(el, html);
   const pill = $("#alivebtn"); if (pill) { pill.hidden = !live || !X.v?.readyState; pill.classList.toggle("on", edge); const t = edge ? "CANLI" : "Canlıya dön"; if (pill.textContent !== t) pill.textContent = t; }
   const win = X.C ? X.C.win : X.win, line = X.C ? $("#acut .now") : $("#aplot .now"); if (!win || !line) return;
@@ -106,7 +133,7 @@ function seek(s, play) {
 const lull = () => { if (X.v && !X.lull) { X.lull = true; rest(X.v); } }, rouse = () => { if (X?.lull) { X.lull = false; wake(X.v, X.want ?? X.v.currentTime); } };
 // Telefon sesli videoyu yalnızca dokunulan anda açtırır: yayına dokunulduğu an boş video hazırlanır, yayın sonra ona takılır.
 let fresh = null;
-document.addEventListener("click", (e) => { if (!e.target.closest?.('a[href^="#/yayin/"]')) return; warm(); fresh = document.createElement("video"); fresh.className = "watch"; fresh.playsInline = true; fresh.load(); fresh.play().catch(() => {}); }, true);
+document.addEventListener("click", (e) => { if (!e.target.closest?.('a[href^="#/yayin/"], [data-a="clipAir"]')) return; warm(); fresh = document.createElement("video"); fresh.className = "watch"; fresh.playsInline = true; fresh.load(); fresh.play().catch(() => {}); }, true);
 /** Yayın kendiliğinden başlar. Tarayıcı sese izin vermezse sessiz başlar; ona da izin yoksa oynat düğmesi çıkar. */
 function run(me, hush) {
   const v = me.v; if (X !== me || !v || me.up) return; if (hush) v.muted = true;
@@ -155,7 +182,7 @@ async function start(me) {
   if (!src) try { src = await address(me.a); } catch (e) { if (X === me) fail(e.message); return; }
   if (X !== me) return;
   if (fresh) box.querySelector("video").replaceWith(fresh); fresh = null; const v = (me.v = box.querySelector("video")), grow = onAir(); v.poster = thumbOf(me.a); wireVideo(v);
-  let tried = false; const go = (s) => attach(v, (me.src = s), async () => { if (X !== me) return; if (tried) return fail("Yayın bu cihazda açılamadı."); tried = true; try { go((await backend.air("open", { id: me.id })).master); } catch (e) { fail(e.message); } }, null, { grow, fit: true, q: wish(), ...(me.first !== undefined ? { at: me.first } : grow ? {} : { at: left.get(me.id) || 0 }) });
+  let tried = false; const go = (s) => attach(v, (me.src = s), async () => { if (X !== me) return; if (tried) return fail("Yayın bu cihazda açılamadı."); tried = true; try { go((await backend.air("open", { id: me.id })).master); } catch (e) { fail(e.message); } }, null, { grow, fit: true, q: wish(), ...(me.first !== undefined ? { at: me.first } : me.jump !== undefined ? { at: me.jump } : grow ? {} : { at: left.get(me.id) || 0 }) });
   await go(src);
   run(me); kinds(me).catch((e) => console.warn("Kaliteler:", e));
 }
@@ -210,7 +237,7 @@ function setCut(a, b, fit, moved = "a") {
 const broken = () => (dated() || []).slice(1).map((x) => x[0]).find((p) => p > X.C.a + 0.05 && p < X.C.b - 0.05);
 function drawCut(skip) {
   const C = X?.C, el = $("#acut"); if (!C || !el) return; const w = Math.round(el.clientWidth), [lo, hi] = C.win, k = (p) => ((p - lo) / (hi - lo)) * 100;
-  const key = [w, lo, hi, X.chat.length].join(), pl = el.querySelector(".pl"); if (pl.dataset.key !== key) { pl.dataset.key = key; pl.innerHTML = plot(w, lo, hi, { tall: 64, crowd: false }).svg; } // sürüklerken boşuna çizilmez
+  const key = [w, lo, hi, X.chat.length, X.loud?.known].join(), pl = el.querySelector(".pl"); if (pl.dataset.key !== key) { pl.dataset.key = key; const p = plot(w, lo, hi, true); pl.innerHTML = p.svg; $("#acutsay").textContent = { loud: "Çubuklar sesin yüksekliğini gösterir.", chat: "Çubuklar sohbetin hızını gösterir." }[p.rows[0]?.k] || ""; } // sürüklerken boşuna çizilmez
   el.querySelector(".keep").style.cssText = `left:${k(C.a)}%;right:${100 - k(C.b)}%`; for (const [q, at, n] of [["a", C.a, "Başlangıç"], ["b", C.b, "Bitiş"]]) { const h = el.querySelector(`[data-h="${q}"]`); h.style.left = k(at) + "%"; h.setAttribute("aria-valuenow", at); h.setAttribute("aria-valuetext", hms(at)); const t = $(`#at-${q}`); if (t) { t.textContent = hms(at); t.closest(".end").classList.toggle("on", C.sel === q); aim(C.eyes[q], spot(q)); } }
   $("#afine").textContent = C.sel === "a" ? "Başlangıcı kaydır" : "Bitişi kaydır";
   $("#acutlen").textContent = words(C.b - C.a); document.querySelectorAll("#alens [data-len]").forEach((x) => x.setAttribute("aria-pressed", +x.dataset.len === C.b - C.a));
@@ -220,7 +247,7 @@ function drawCut(skip) {
   const ok = $("#acutok"); if (ok) { ok.textContent = C.busy ? "Kaydediliyor…" : `Kaydet (${words(C.b - C.a)})`; ok.disabled = C.busy || gap !== undefined; } head();
 }
 const cutHtml = () => `<section class="stack cutter"><div class="row"><h2 class="grow">Kesit</h2><span class="lenbox" id="acutlen"></span><button type="button" class="chip" data-look>${icon("play")} Kesiti izle</button></div>
-  <p class="small dim">Sarı uçları sürükle. İlk ve son görüntü üstte değişir.</p>
+  <p class="small dim">Sarı uçları sürükle. İlk ve son görüntü üstte değişir. <span id="acutsay"></span></p>
   <div class="cut1" id="acut"><div class="pl"></div><span class="keep"></span><i class="now"></i>${[["a", "Başlangıç"], ["b", "Bitiş"]].map(([q, n]) => `<button type="button" class="h ${q}" data-h="${q}" role="slider" aria-label="${n}"></button>`).join("")}</div><div id="acutbad" class="stack" role="status"></div>
   <div class="nud"><b id="afine"></b><div>${[-5, -1, 1, 5].map((k) => `<button type="button" data-nud="${k}" aria-label="${Math.abs(k)} saniye ${k < 0 ? "geri" : "ileri"}">${k > 0 ? "+" : "−"}${Math.abs(k)} sn</button>`).join("")}</div></div>
   <div><p class="small dim" style="margin-bottom:8px">Uzunluk (bitişten geriye doğru)</p><div class="lens" id="alens">${LENS.map(([s, n]) => `<button type="button" class="chip" data-len="${s}">${n}</button>`).join("")}</div></div>
@@ -272,19 +299,24 @@ function drawAll() {
   if (X.C) { el.onclick = el.oninput = el.onchange = null; el.innerHTML = cutHtml(); wireCut(el); drawCut(); playBtn(); return; }
   if (!$("#aplot")) {
     el.oninput = el.onchange = null;
-    el.innerHTML = `<section><div class="row" style="min-height:44px"><h2 class="grow">Çizelge</h2><div class="chips flow" id="aspan"></div></div><div class="aplot" id="aplot" tabindex="0" role="slider" aria-label="Yayında gezin" aria-valuemin="0"><div class="plab" id="achat"></div><div class="plab" id="acrowd"></div><div class="pl"></div><div class="tk"></div><div class="pins"></div><i class="now"></i><output class="bub" hidden></output></div><p class="small dim tip" style="margin-top:6px">Parmağını çizelgede sürükle, yayın o ana gider.</p></section><section id="amoms"></section><section id="awhy"></section><button class="btn wide" data-a="profile" data-id="${X.a.streamer_id}">${icon("user")} ${esc(who().name)}, geçmiş yayınları</button>`;
+    el.innerHTML = `<section><div class="row" style="min-height:44px"><h2 class="grow">Çizelge</h2><div class="chips flow" id="aspan"></div></div><div class="sees" id="asee" role="group" aria-label="Görünen veriler"></div><div class="aplot" id="aplot" tabindex="0" role="slider" aria-label="Yayında gezin" aria-valuemin="0"><div id="alabs"></div><div class="pl"></div><div class="tk"></div><div class="pins"></div><i class="now"></i><output class="bub" hidden></output></div><p class="small dim tip" style="margin-top:6px">Parmağını çizelgede sürükle, yayın o ana gider.</p></section><section id="amoms"></section><section id="awhy"></section><button class="btn wide" data-a="profile" data-id="${X.a.streamer_id}">${icon("user")} ${esc(who().name)}, geçmiş yayınları</button>`;
     wireChart($("#aplot")); el.onclick = (e) => {
-      const s = e.target.closest("[data-span]"), g = e.target.closest("[data-go]"), c = e.target.closest("[data-cut]");
-      if (s) { X.span = +s.dataset.span; X.mid = here(); drawChart(); } else if (g) { seek(snap(X.v, X.moms[g.dataset.go].from), true); scrollTo({ top: 0, behavior: "smooth" }); } else if (c) { const m = X.moms[c.dataset.cut]; openCut(m.from, m.to); }
+      const see = e.target.closest("[data-see]"), s = e.target.closest("[data-span]"), g = e.target.closest("[data-go]"), c = e.target.closest("[data-cut]");
+      if (see) flip(see.dataset.see); else if (s) { X.span = +s.dataset.span; X.mid = here(); drawChart(); } else if (g) { seek(snap(X.v, X.moms[g.dataset.go].from), true); scrollTo({ top: 0, behavior: "smooth" }); } else if (c) { const m = X.moms[c.dataset.cut]; openCut(m.from, m.to); }
     };
   }
   drawChart();
-  const m = X.moms; set($("#amoms"), `<div class="dayhead"><h2>Öne çıkan anlar</h2>${X.busy && m.length ? '<i class="busy"></i>' : ""}</div>${m.length ? `<div class="stack" style="gap:8px">${m.map((x, i) => `<div class="mom"><button class="pick" data-go="${i}"><span class="no">${i + 1}</span><span class="grow"><b class="num">${hms(x.p)}</b><span class="small" style="display:block">${esc(x.why.slice(0, 2).join(". "))}</span>${x.title ? `<span class="small dim cut" style="display:block">“${esc(x.title)}”</span>` : ""}</span>${icon("play")}</button><button class="round add" data-cut="${i}" aria-label="${hms(x.p)} anından kesit al">${icon("cut")}</button></div>`).join("")}</div>` : `<p class="dim">${X.busy ? "Sohbet inceleniyor, hareketli anlar birazdan burada." : "Bu yayında öne çıkan bir an bulunamadı; sohbet baştan sona aynı hızda akmış."}</p>`}`);
-  const sig = signals(X.a).slice(0, 4); set($("#awhy"), sig.length ? `<div class="dayhead"><h2>Her zamankinden farkı</h2></div><div class="stack" style="gap:8px">${sig.map((s) => { const [a, b] = SAY[s.k](s); return `<div class="diff"><span class="odd">${times(s.x)} kat</span><span><b>${a[0].toLocaleUpperCase("tr") + a.slice(1)}</b><span class="small dim" style="display:block">${b}</span></span></div>`; }).join("")}</div>` : "");
+  const m = X.moms; set($("#amoms"), `<div class="dayhead"><h2>Öne çıkan anlar</h2>${(X.busy || X.ear) && m.length ? '<i class="busy"></i>' : ""}</div>${m.length ? `<div class="stack" style="gap:8px">${m.map((x, i) => `<div class="mom"><button class="pick" data-go="${i}"><span class="no">${i + 1}</span><span class="grow"><b class="num">${hms(x.p)}</b><span class="small" style="display:block">${esc(x.why.slice(0, 2).join(". "))}</span>${x.title ? `<span class="small dim cut" style="display:block">“${esc(x.title)}”</span>` : ""}</span>${icon("play")}</button><button class="round add" data-cut="${i}" aria-label="${hms(x.p)} anından kesit al">${icon("cut")}</button></div>`).join("")}</div>` : `<p class="dim">${!KINDS.some(([k]) => sees(k)) ? "Bütün veriler kapalı. Çizelgenin üstündeki düğmelerden birini açınca anlar burada sıralanır." : X.busy || X.ear ? "Yayın inceleniyor, hareketli anlar birazdan burada." : "Bu yayında öne çıkan bir an bulunamadı; baştan sona aynı hızda geçmiş."}</p>`}`);
+  const sig = signals(X.a).filter((s) => sees(s.k === "chat" ? "chat" : "crowd")).slice(0, 4); set($("#awhy"), sig.length ? `<div class="dayhead"><h2>Her zamankinden farkı</h2></div><div class="stack" style="gap:8px">${sig.map((s) => { const [a, b] = SAY[s.k](s); return `<div class="diff"><span class="odd">${times(s.x)} kat</span><span><b>${a[0].toLocaleUpperCase("tr") + a.slice(1)}</b><span class="small dim" style="display:block">${b}</span></span></div>`; }).join("")}</div>` : "");
+}
+/** Bir veriyi gösterir ya da gizler; seçim hesaba kaydolur */
+function flip(k) {
+  const off = unseen(), name = KINDS.find((x) => x[0] === k)[1], on = off.delete(k); if (!on) off.add(k); saveUnseen(off); shape(); drawAll(); if (on && k === "loud") listen(X);
+  if (!on) toast(`${name} kapatıldı. Açtığın hiçbir yayında görünmez.`, "Geri aç", () => { if (X?.a && !sees(k)) flip(k); });
 }
 function wireChart(el) {
-  const at = (e) => { const r = el.getBoundingClientRect(); return X.win[0] + Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (X.win[1] - X.win[0]); }, bub = el.querySelector(".bub");
-  const tell = (p) => { const k = ((p - X.win[0]) / (X.win[1] - X.win[0])) * 100, c = chatAt(p), v = crowdAt(p); bub.hidden = false; bub.style.left = `clamp(74px, ${k}%, calc(100% - 74px))`; bub.innerHTML = `<b class="num">${hms(p)}</b> ${clock(wall(p))}<br>${[c !== null ? `${fast(c)} mesaj/dk` : "", v !== null ? `${people(v)} izleyici` : ""].filter(Boolean).join(" · ") || "Veri yok"}`; };
+  const at = (e) => { const r = el.getBoundingClientRect(); return X.win[0] + Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * (X.win[1] - X.win[0]); }, bub = el.querySelector(".bub"), yell = (p) => { const k = (X.win[1] - X.win[0]) / Math.max(20, el.clientWidth / 6); return sees("loud") && X.loud?.list.some((s) => s.i + 3 > p - k / 2 && s.i < p + k / 2); };
+  const tell = (p) => { const k = ((p - X.win[0]) / (X.win[1] - X.win[0])) * 100, c = chatAt(p), v = crowdAt(p); bub.hidden = false; bub.style.left = `clamp(74px, ${k}%, calc(100% - 74px))`; bub.innerHTML = `<b class="num">${hms(p)}</b> ${clock(wall(p))}<br>${[c !== null && sees("chat") ? `${fast(c)} mesaj/dk` : "", yell(p) ? "bağırma var" : "", v !== null && sees("crowd") ? `${people(v)} izleyici` : ""].filter(Boolean).join(" · ")}`; };
   el.onpointerdown = (e) => { if (e.button) return; el.setPointerCapture(e.pointerId); X.hold = true; el.classList.add("hold"); const p = at(e); X.grab = e.clientX; X.ran = X.v && !X.v.paused; tell(p); if (X.v) { X.v.pause(); X.want = p; head(); } };
   el.onpointermove = (e) => { if (X.hold) { const p = at(e); tell(p); if (X.v && (X.peek || Math.abs(e.clientX - X.grab) > 4)) { X.peek?.parentElement.classList.remove("off"); glide(p); } } else if (e.pointerType === "mouse") tell(at(e)); };
   el.onpointerup = el.onpointercancel = (e) => { if (!X.hold) return; X.hold = false; el.classList.remove("hold"); bub.hidden = true; if (!X.v) return; if (e.type === "pointercancel") { X.want = null; rouse(); if (X.ran) X.v.play().catch(() => {}); return head(); } const s = X.want ?? here(); seek(X.peek && (X.win[1] - X.win[0]) / el.clientWidth > 5 ? snap(X.v, s) : s, true); land(); }; // iptal: sayfa kaydırılıyormuş, yayın yerinden oynamaz
@@ -302,22 +334,34 @@ async function dig(me, rounds) {
   try { for (let i = 0; i < rounds && X === me; i++) { const r = await backend.air("chat", { id: me.id }); if (X !== me) return; if (r.chat.length >= (me.a.chat?.length || 0)) me.a.chat = r.chat; me.a.done = r.done; shape(i > 0); if (!me.C) drawAll(); if (r.done || (i && r.chat.length === me.n)) break; me.n = r.chat.length; } }
   catch (e) { console.warn("Sohbet:", e); } finally { me.busy = false; if (X === me) { shape(); if (!me.C) drawAll(); } }
 }
+/** Ses yüksekliği sunucuda ölçülür, parça parça gelir; telefon sesi indirmez. Bir kez ölçülen yayın sonraki açılışta hazırdır. */
+async function listen(me) {
+  if (!me?.a || me.ear || me.heard || !sees("loud") || (!me.a.open && !onAir())) return; me.ear = true; me.deaf = false; if (!me.C && me.a) drawAll(); let idle = 0;
+  try {
+    while (X === me && sees("loud") && !document.hidden) {
+      const gap = me.curve.indexOf(" "), from = gap < 0 ? me.curve.length : gap, r = await backend.air("loud", { id: me.id, from }); if (X !== me) return;
+      const was = me.loud?.known || 0; if (r.curve) { me.curve = me.curve.slice(0, r.from) + r.curve; me.loud = shouts(me.curve); shape(); me.C ? drawCut() : drawAll(); }
+      if (r.done) { me.heard = true; break; } if (!r.busy && !me.curve.includes(" ")) break;
+      if ((me.loud?.known || 0) <= was && ++idle > (r.busy ? 12 : 1)) break; if (r.busy) await new Promise((ok) => setTimeout(ok, 4000));
+    }
+  } catch (e) { console.warn("Ses:", e); me.deaf = !me.loud; } finally { me.ear = false; if (X === me) { shape(); if (!me.C) drawAll(); } }
+}
 /** İzleyici sayısı 20 saniyede bir Kick'ten tazelenir */
 async function newest() { const me = X; if (!me?.a || document.hidden || !onAir() || !(await freshen([me.a])) || X !== me) return; shape(true); me.C || me.hold ? head() : drawChart(); paint(); }
 async function enter(id) {
-  const me = (X = { id, a: null, v: null, chat: [], crowd: [], clips: [], moms: [], C: null, span: 0, want: null });
+  const me = (X = { id, a: null, v: null, chat: [], crowd: [], clips: [], moms: [], C: null, span: 0, want: null, curve: "", loud: null }); if (jump?.id === id) me.jump = jump.at; jump = null;
   const k = known(id); if (k && S.streamers.get(k.streamer_id)) { me.a = k; title(); start(me).catch(oops); } // listeden gelindiyse beklemeden açılır
   const ok = await load(me).catch((e) => { if (X === me) $("#app main").innerHTML = lostHtml(e.message); return false; });
   if (ok === null && X === me) $("#app main").innerHTML = lostHtml("Kick bu yayını kaldırmış olabilir."); if (!ok || X !== me) return;
   render(); playBtn(); if (!me.on) start(me).catch(oops);
   const a = me.a; backend.list("clips", [["streamer_id", "eq", a.streamer_id], ["created", "gte", a.start], ["created", "lt", a.start + ((onAir() ? (Date.now() - a.start) / 1000 : a.dur) + 900) * 1000]], "id,title,created,duration,views").then((l) => { if (X === me) { me.clips = l.filter((c) => !c.id.startsWith("vod-")); shape(); drawAll(); } }).catch(console.warn);
-  dig(me, 4); newest(); me.soon = setInterval(newest, 20000);
-  let n = 0; me.timer = setInterval(async () => { if (X !== me || document.hidden || !onAir()) return; n++; if (me.C) return; try { await load(me); } catch { /* sıradaki turda */ } if (!(n % 3)) dig(me, 1); }, 60000);
+  dig(me, 4); listen(me); newest(); me.soon = setInterval(newest, 20000);
+  let n = 0; me.timer = setInterval(async () => { if (X !== me || document.hidden || !onAir()) return; n++; if (me.C) return; try { await load(me); } catch { /* sıradaki turda */ } if (!(n % 3)) dig(me, 1); listen(me); }, 60000);
 }
 const lostHtml = (m) => `<div class="in"><div class="head"><a class="ico" href="#/canli" aria-label="Geri">${icon("left")}</a><h1>Yayın</h1></div><div class="empty"><b>Yayın bulunamadı</b><p>${esc(m)}</p><a class="btn main" href="#/canli">Yayınlara dön</a></div></div>`;
 const title = () => { const a = X?.a, s = a && who(), el = $("#aname"); if (!s || !el) return; const html = `<button type="button" class="row grow whoair" data-a="profile" data-id="${s.id}" aria-label="${esc(s.name)} profili ve geçmiş yayınları"><img class="ava" src="${esc(s.avatar)}" alt=""><span class="grow"><b class="cut">${esc(s.name)} ${icon("right")}</b><span class="small dim cut" style="display:block">${esc(a.title)}</span></span></button><a class="ico" href="https://kick.com/${esc(s.slug)}${onAir() ? "" : "/videos/" + a.id}" target="_blank" rel="noopener" aria-label="Kick'te aç">${icon("link")}</a>`; set(el, html); const v = $("#avbox video"); if (v && !v.poster) v.poster = thumbOf(a); };
 export const view = {
-  html: () => `<div class="air1"><div class="in airtitle"><a class="ico" href="#/canli" aria-label="Yayınlara dön">${icon("left")}</a><div class="row grow" id="aname"><span class="dim"><i class="busy"></i> Yayın açılıyor</span></div></div>
+  html: () => `<div class="air1"><div class="in airtitle"><a class="ico" href="${jump?.from || "#/canli"}" aria-label="Geri dön">${icon("left")}</a><div class="row grow" id="aname"><span class="dim"><i class="busy"></i> Yayın açılıyor</span></div></div>
     <div class="airtop"><div class="avbox wait" id="avbox" data-a="airPlay"><div class="vbox"><video class="watch" playsinline></video></div><span class="bigplay">${icon("play")}</span><button class="live1" id="alivebtn" data-a="airLive" hidden>CANLI</button><button class="gradeb" id="aq" data-a="airGrade" aria-label="İzleme kalitesi" aria-haspopup="menu" aria-expanded="false" hidden>${icon("gear")}</button><button class="loud" id="aloud" data-a="airMute" hidden>${icon("vol")} Sesi aç</button><span class="over"><button class="ico" id="amute" data-a="airMute" aria-label="Sesi kapat">${icon("vol")}</button><button class="ico" data-a="airFull" aria-label="Tam ekran">${icon("full")}</button></span></div>
       <div class="gmenu" id="agm" role="menu" aria-label="İzleme kalitesi" hidden></div><div class="airbar"><button data-a="airHop" data-n="-60" aria-label="1 dakika geri">−1 dk</button><button data-a="airHop" data-n="-10" aria-label="10 saniye geri">−10 sn</button><button class="go" id="aplay" data-a="airPlay" aria-label="Oynat">${icon("play")}</button><button data-a="airHop" data-n="10" aria-label="10 saniye ileri">+10 sn</button><button data-a="airHop" data-n="60" aria-label="1 dakika ileri">+1 dk</button></div><p class="anow" id="anow"></p><div class="ends" id="aends" hidden></div></div>
     <div class="in stack" id="abody"></div></div>`,

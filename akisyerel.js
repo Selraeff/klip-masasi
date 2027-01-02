@@ -10,6 +10,7 @@ export function localAir(get, db, vod) {
     slug: async (id) => (await db("streamers", "list", { where: [["id", "eq", id]] }))[0]?.slug,
     open: () => list([["live", "eq", true]]), one,
     bare: async (n) => (await list()).filter((a) => a.chat_avg === null && !a.live && !a.gone && a.dur >= 600).sort((a, b) => b.start - a.start).slice(0, n),
+    loud: async (id) => (await db("air_loud", "list", { where: [["id", "eq", id]] }))[0], saveLoud: async (row) => db("air_loud", "upsert", { rows: [row] }),
     unfound: async (n) => (await list()).filter((a) => (a.master ?? null) === null && a.open && !a.gone).sort((a, b) => b.live - a.live || b.start - a.start).slice(0, n),
     save: async (id, patch) => { const a = await one(id); if (a) await put([{ ...a, ...patch }]); },
     beat: async (rows) => put(await Promise.all(rows.map(async ({ at, ...r }) => { const a = (await one(r.id)) || { dur: 0, seen: 0, total: 0, crowd: [], recent: [], chat: [] }, top = r.now !== null && r.now > (a.peak ?? -1);
@@ -22,5 +23,5 @@ export function localAir(get, db, vod) {
       await put(all);
     },
     sweep: async (before) => { for (const a of await list([["start", "lt", before]])) await db("airs", "delete", { id: a.id }); },
-  }, vod);
+  }, vod, async (url) => { const r = await fetch(url, { signal: AbortSignal.timeout(15000) }); if ([403, 404].includes(r.status)) return null; if (!r.ok) throw new Error("parça " + r.status); return new Uint8Array(await r.arrayBuffer()); });
 }
