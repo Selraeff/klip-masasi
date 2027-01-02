@@ -106,11 +106,12 @@ export function makeAir(get, db, vod, load) {
       for (const s of team.filter((s) => s.at < t0 - SCAN).slice(0, team.some((s) => !s.at) ? 12 : 4)) turn.set(s.id, s); // hiç bakılmamış yayıncı varken daha hızlı
       const extra = (await pool([...turn.values()].slice(0, 16), 4, async (s) => { await db.claim("s:" + s.id, 0); return ((await history(s)) || []).map((r) => [s.id, r]); })).flat().filter(([sid, r]) => now.get(sid)?.id !== r.id);
       if (extra.length) await db.beat(await pool(extra, 5, ([sid, x]) => beatOf(sid, x))); // Türkçe listede görünmeyen canlılar
+      // Kaydın adresi Kick'in sayfasından 2-3 saniyede bulunuyor; önceden bulunur ki yayın dokununca beklemeden açılsın. "": Kick vermiyor, yeniden bakılmaz. Sohbetten önce yapılır, yoksa sıra gelmez.
+      const need = await db.unfound(40), pick = [...need.splice(0, 4), ...need.sort(() => Math.random() - 0.5).slice(0, 4)]; let bad = 0; // en yeniler, yanında rastgele birkaçı: takılan biri sırayı kesmesin
+      await pool(pick, 4, async (a) => { if (bad > 2 || Date.now() - t0 > 25000) return; if (!by.has(a.streamer_id)) return db.save(a.id, { master: "" }); try { await db.save(a.id, { master: (await vod.info({ url: `https://kick.com/${by.get(a.streamer_id).slug}/videos/${a.id}` })).master }); } catch (e) { if (!(e instanceof Fail) || e.later) bad++; else if (!a.live) await db.save(a.id, { master: "" }); } });
       if (Date.now() - t0 < 35000) for (const a of await db.bare(5)) if (Date.now() - t0 < 45000) await fill({ chat: [], crowd: [], ...a }, 18);
       if (await db.claim("sweep", 86400000)) await db.sweep(t0 - 31 * 86400000);
-      // Kaydın adresi Kick'in sayfasından 2-3 saniyede bulunuyor; önceden bulunur ki yayın dokununca beklemeden açılsın. "": Kick vermiyor, yeniden bakılmaz.
-      if (Date.now() - t0 < 40000) { let stop = false; await pool(await db.unfound(6), 3, async (a) => { if (stop) return; if (!by.has(a.streamer_id)) return db.save(a.id, { master: "" }); try { await db.save(a.id, { master: (await vod.info({ url: `https://kick.com/${by.get(a.streamer_id).slug}/videos/${a.id}` })).master }); } catch (e) { if (!(e instanceof Fail) || e.later) stop = true; else if (!a.live) await db.save(a.id, { master: "" }); } }); }
-      return { live: now.size + extra.length, scanned: turn.size };
+      return { live: now.size + extra.length, scanned: turn.size, ready: pick.length - bad, took: Date.now() - t0 };
     },
     /** Yayıncının listesini hemen tazeler (profili açılınca) */
     async streams({ id }) {
