@@ -5,7 +5,7 @@ import { addDays, dayOf, dayStart } from "./kick.js";
 import { words } from "./kirp.js";
 import { warm } from "./player.js";
 import { S, activeStreamers, render, vals } from "./state.js";
-import { $, clock, closeSheet, count, dayName, esc, icon, mascot, oops, sheet, shortDay, store, weekday } from "./ui.js";
+import { $, clock, closeSheet, count, dayName, esc, icon, mascot, oops, people, sheet, shortDay, store, weekday } from "./ui.js";
 
 const today = () => dayOf(Date.now());
 const airs = new Map();
@@ -17,12 +17,12 @@ const SORTS = [["odd", "Her zamankine göre"], ["crowd", "En çok izlenen"], ["c
 // ---- bir yayını yayıncının kendi olağanıyla karşılaştırma ----
 export const alive = (a) => a.live && Date.now() - a.beat < 900000;
 /** Aynı anda kaç kişi izledi: canlıda şu an, bitmişte görülen en yüksek sayı */
-export const crowdOf = (a) => (alive(a) ? a.now : Math.max(a.peak || 0, a.last || 0)) || 0;
+export const crowdOf = (a) => (alive(a) ? nowOf(a) : Math.max(a.peak || 0, a.last || 0)) || 0;
 export const times = (x) => (x >= 10 ? String(Math.round(x)) : x.toFixed(1).replace(".", ",").replace(",0", ""));
 /** Yayını olağandışı yapan şeyler, en belirgini başta: [{k, x: kaç katı, v: bu yayında, u: genelde}] */
 export function signals(a) {
-  const out = [], see = (k, v, u, least) => { if (u > 0 && v >= least && v / u >= 1.5) out.push({ k, x: v / u, v, u }); };
-  if (alive(a)) see("now", a.now, a.u_last, 15);
+  const out = [], see = (k, v, u, least) => { if (u > 0 && v >= least && v / u >= 1.5) out.push({ k, x: v / u, v, u, id: a.id }); };
+  if (alive(a)) see("now", nowOf(a), a.u_last, 15);
   else {
     if (a.u_dur > 0) { const fair = Math.max(1, Math.sqrt(a.dur / a.u_dur)); if (a.views / fair / a.u_views >= 1.5) see("views", a.views, a.u_views, 150); } // uzun yayın zaten daha çok izlenir
     see("last", a.last, a.u_last, 15);
@@ -33,12 +33,12 @@ export function signals(a) {
 }
 const n = (x) => count(Math.round(x));
 export const SAY = {
-  now: (s) => [`şu an her zamankinin ${times(s.x)} katı izleniyor`, `${n(s.v)} kişi izliyor, genelde ${n(s.u)}`],
+  now: (s) => [`şu an her zamankinin ${times(s.x)} katı izleniyor`, `<span data-now="${s.id}">${people(s.v)}</span> kişi izliyor, genelde ${people(s.u)}`],
   views: (s) => [`her zamankinin ${times(s.x)} katı izlendi`, `${n(s.v)} izlenme, genelde ${n(s.u)}`],
-  last: (s) => [`her zamankinden kalabalıktı`, `Biterken ${n(s.v)} kişi vardı, genelde ${n(s.u)}`],
-  peak: (s) => [`en kalabalık anında ${times(s.x)} katına çıktı`, `En çok ${n(s.v)} kişi, genelde ${n(s.u)}`],
+  last: (s) => [`her zamankinden kalabalıktı`, `Biterken ${people(s.v)} kişi vardı, genelde ${people(s.u)}`],
+  peak: (s) => [`en kalabalık anında ${times(s.x)} katına çıktı`, `En çok ${people(s.v)} kişi, genelde ${people(s.u)}`],
   chat: (s) => [`sohbeti ${times(s.x)} kat hızlıydı`, `Dakikada ${n(s.v)} mesaj, genelde ${n(s.u)}`],
-  jump: (s) => [`bir anda ${times(s.x)} katına çıktı`, `Ortalama ${n(s.u)} kişiyken ${n(s.v)} oldu`],
+  jump: (s) => [`bir anda ${times(s.x)} katına çıktı`, `Ortalama ${people(s.u)} kişiyken ${people(s.v)} oldu`],
 };
 const oddOf = (a) => signals(a)[0]?.x || 0;
 
@@ -55,12 +55,36 @@ async function readDays() {
   const key = A.from + A.to; A.busy = A.key !== key;
   try { const rows = await backend.list("airs", [["start", "gte", dayStart(A.from) - 14 * 3600000], ["start", "lt", edge()]], LIGHT); rows.forEach((r) => airs.set(r.id, r)); A.key = key; } finally { A.busy = false; render(); }
 }
+// ---- anlık izleyici: sayı doğrudan Kick'ten okunur. Sunucunun sayımı iki dakikada birdir, çizelgeyi besler; Kick'e ulaşılamazsa o görünür. ----
+const fresh = new Map(), nums = new Map(); let quiet = 0, misses = 0; // fresh: yayın -> {v, at}; nums: yayın -> Kick'teki sıra numarası
+const ask = async (p) => { const r = await fetch("https://kick.com/" + p, { cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(8000) }); if (!r.ok) throw new Error("Kick " + r.status); return r.json(); };
+export const freshOf = (a) => { const f = fresh.get(a.id); return f && f.at > a.beat ? f : null; };
+/** Şu an kaç kişi izliyor (gizliyse null) */
+export const nowOf = (a) => { const f = freshOf(a); return f ? f.v : a.now; };
+/** Canlı yayınların sayısını tazeler; değişen varsa true */
+export async function freshen(list) {
+  list = list.filter((a) => alive(a) && !a.hide).slice(0, 40); if (!list.length || Date.now() < quiet) return false;
+  try {
+    const news = list.filter((a) => !nums.has(a.id)); let lost = null;
+    for (let i = 0; i < news.length; i += 6) await Promise.all(news.slice(i, i + 6).map(async (a) => { try { const d = (await ask(`api/v2/channels/${S.streamers.get(a.streamer_id).slug}/livestream`)).data; nums.set(a.id, d && Math.abs(Date.parse(d.created_at) - a.start) < 600000 ? d.id : 0); } catch (e) { lost = e; } }));
+    const ids = list.map((a) => nums.get(a.id)).filter(Boolean); if (!ids.length) { if (lost) throw lost; return false; }
+    const by = new Map((await ask("current-viewers?" + ids.map((x) => "ids[]=" + x).join("&"))).map((x) => [x.livestream_id, x])); let moved = false;
+    for (const a of list) { const x = by.get(nums.get(a.id)); if (!x || (!x.viewers && a.now > 20)) continue; const v = x.show_view_count === false ? null : x.viewers; if (v !== nowOf(a)) moved = true; fresh.set(a.id, { v, at: Date.now() }); }
+    misses = 0; return moved;
+  } catch (e) { console.warn("Anlık izleyici:", e); if (++misses > 2) { misses = 0; quiet = Date.now() + 300000; } return false; }
+}
+/** Ekrandaki sayılar yerinde değişir; liste yeniden çizilmez, elin altından kaymaz */
+export const paint = () => { for (const el of document.querySelectorAll("[data-now]")) { const v = fresh.get(el.dataset.now)?.v; if (v != null && el.textContent !== people(v)) el.textContent = people(v); } };
+const open = () => S.ready && !document.hidden && ["klipler", "canli"].includes(location.hash.split("/")[1] || "klipler");
+const quick = async () => { if (open() && (await freshen(liveAirs()))) paint(); };
+setInterval(quick, 20000);
+
 let asked = 0, days = 0;
 /** Açık sayfada verinin tazelenmesi. Sayımı sunucudaki zamanlayıcı yapar; gecikirse buradan dürtülür. */
 async function tick(now = false) {
-  const page = location.hash.split("/")[1] || "klipler"; if (!S.ready || document.hidden || !["klipler", "canli"].includes(page)) return;
+  const page = location.hash.split("/")[1] || "klipler"; if (!open()) return;
   try {
-    const ended = await readLive(), last = Math.max(0, ...[...airs.values()].map((a) => a.beat || 0));
+    const ended = await readLive(); quick(); const last = Math.max(0, ...[...airs.values()].map((a) => a.beat || 0));
     if (page === "canli" && (now || ended || Date.now() - days > 300000)) { days = Date.now(); await readDays(); }
     if (last < Date.now() - 170000 && asked < Date.now() - 100000) { asked = Date.now(); const r = await backend.air("pulse"); if (!r?.fresh) { await readLive(); if (page === "canli") await readDays(); } }
   } catch (e) { console.warn("Yayınlar:", e); if (now) oops(e); }
@@ -68,7 +92,7 @@ async function tick(now = false) {
 setInterval(tick, 60000);
 export const look = () => tick();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
-export const liveAirs = () => [...airs.values()].filter((a) => alive(a) && mine(a)).sort((a, b) => (b.now || 0) - (a.now || 0) || a.start - b.start);
+export const liveAirs = () => [...airs.values()].filter((a) => alive(a) && mine(a)).sort((a, b) => (nowOf(b) || 0) - (nowOf(a) || 0) || a.start - b.start);
 export const known = (id) => airs.get(id);
 
 // ---- küçük parçalar ----
@@ -76,7 +100,7 @@ export const thumbOf = (a) => (alive(a) ? `https://web.kick.com/api/v1/channels/
 const bars = (list, cls = "") => { const l = list?.length > 3 ? list : null, m = l && Math.max(1, ...l); return l ? `<svg class="spark ${cls}" viewBox="0 0 ${l.length * 6 - 2} 24" preserveAspectRatio="none" aria-hidden="true">${l.map((v, i) => { const h = Math.max(1.5, (v / m) * 24); return `<rect x="${i * 6}" y="${(24 - h).toFixed(1)}" width="4" height="${h.toFixed(1)}" rx="1.5"/>`; }).join("")}</svg>` : ""; };
 const shape = (a) => bars(alive(a) ? a.recent : a.mini);
 const badge = (x) => (x >= 1.5 ? `<span class="odd">${icon("spark")} ${times(x)} kat</span>` : "");
-const facts = (a) => [alive(a) ? (a.now === null ? "İzleyici gizli" : `<b>${count(a.now)}</b> izliyor`) : a.views ? `<b>${count(a.views)}</b> izlenme` : crowdOf(a) ? `en çok <b>${count(crowdOf(a))}</b> kişi` : "", a.chat_avg ? `dakikada ${n(a.chat_avg)} mesaj` : ""].filter(Boolean).join(" · ");
+const facts = (a) => [alive(a) ? (nowOf(a) === null ? "İzleyici gizli" : `<b data-now="${a.id}">${people(nowOf(a))}</b> izliyor`) : a.views ? `<b>${count(a.views)}</b> izlenme` : crowdOf(a) ? `en çok <b>${people(crowdOf(a))}</b> kişi` : "", a.chat_avg ? `dakikada ${n(a.chat_avg)} mesaj` : ""].filter(Boolean).join(" · ");
 const since = (a) => { const d = dayOf(a.start), t = today(); return `${d === t ? "" : d === addDays(t, -1) ? "Dün " : dayName(d) + " "}${clock(a.start)}`; };
 function airCard(a) {
   const s = S.streamers.get(a.streamer_id), on = alive(a), long = on ? (Date.now() - a.start) / 1000 : a.dur;
@@ -84,7 +108,7 @@ function airCard(a) {
     <a class="txt" href="#/yayin/${a.id}" tabindex="-1"><h3 class="cut">${esc(s.name)} ${badge(oddOf(a))}</h3><p class="meta two2">${esc(a.title)}</p><p class="meta cut">${facts(a)}</p><p class="meta cut">${since(a)}${a.category ? " · " + esc(a.category) : ""}</p></a></article>`;
 }
 /** Klipler ve Canlı sayfasındaki sıra: şu an yayında olanlar, çok izlenen başta */
-export const stripHtml = (link) => { const l = liveAirs(); return !l.length ? "" : (link ? `<a class="who" data-k="all" href="#/canli"><span class="ring on">${icon("live")}<span class="n">${l.length}</span></span><span class="cut">Canlı</span></a>` : "") + l.map((a) => { const s = S.streamers.get(a.streamer_id); return `<a class="who" data-k="${a.id}|${esc(s.avatar)}" href="#/yayin/${a.id}" aria-label="${esc(s.name)} canlı yayını"><span class="ring on"><b>${esc([...s.name][0].toLocaleUpperCase("tr"))}</b>${s.avatar ? `<img src="${esc(s.avatar)}" alt="" loading="lazy">` : ""}<span class="n">${a.now === null ? "canlı" : count(a.now)}</span></span><span class="cut">${esc(s.name)}</span></a>`; }).join(""); };
+export const stripHtml = (link) => { const l = liveAirs(); return !l.length ? "" : (link ? `<a class="who" data-k="all" href="#/canli"><span class="ring on">${icon("live")}<span class="n">${l.length}</span></span><span class="cut">Canlı</span></a>` : "") + l.map((a) => { const s = S.streamers.get(a.streamer_id); return `<a class="who" data-k="${a.id}|${esc(s.avatar)}" href="#/yayin/${a.id}" aria-label="${esc(s.name)} canlı yayını"><span class="ring on"><b>${esc([...s.name][0].toLocaleUpperCase("tr"))}</b>${s.avatar ? `<img src="${esc(s.avatar)}" alt="" loading="lazy">` : ""}<span class="n" ${nowOf(a) === null ? ">canlı" : `data-now="${a.id}">${people(nowOf(a))}`}</span></span><span class="cut">${esc(s.name)}</span></a>`; }).join(""); };
 
 // ---- sayfa ----
 const inDays = (a) => a.start < edge() && (a.start >= dayStart(A.from) || (alive(a) && A.to === today()) || (!a.live && a.start + a.dur * 1000 > dayStart(A.from) + 1800000));
