@@ -11,6 +11,7 @@ export function localAir(get, db, vod) {
     open: () => list([["live", "eq", true]]), one,
     bare: async (n) => (await list()).filter((a) => a.chat_avg === null && !a.live && !a.gone && a.dur >= 600).sort((a, b) => b.start - a.start).slice(0, n),
     loud: async (id) => (await db("air_loud", "list", { where: [["id", "eq", id]] }))[0], saveLoud: async (row) => db("air_loud", "upsert", { rows: [row] }),
+    laugh: async (id) => (await db("air_laugh", "list", { where: [["id", "eq", id]] }))[0], saveLaugh: async (row) => db("air_laugh", "upsert", { rows: [row] }), waiting: async (n) => (await db("air_laugh", "list", { where: [["done", "eq", false]] })).slice(0, n),
     unfound: async (n) => (await list()).filter((a) => (a.master ?? null) === null && a.open && !a.gone).sort((a, b) => b.live - a.live || b.start - a.start).slice(0, n),
     save: async (id, patch) => { const a = await one(id); if (a) await put([{ ...a, ...patch }]); },
     beat: async (rows) => put(await Promise.all(rows.map(async ({ at, ...r }) => { const a = (await one(r.id)) || { dur: 0, seen: 0, total: 0, crowd: [], recent: [], chat: [] }, top = r.now !== null && r.now > (a.peak ?? -1);

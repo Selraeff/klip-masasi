@@ -3,6 +3,7 @@
 // airs.crowd: [saniye, izleyici (-1: gizli), dakikadaki mesaj (-1: bilinmiyor), kaç saniyeyi kapsadığı, …]. airs.chat: [saniye, dakikadaki mesaj, kaç saniyeyi kapsadığı, …]. Saniyeler yayının başından.
 import { Fail, levels, pieces, tall } from "./yayin.js";
 import { seconds } from "./gurultu.js";
+import { laughs, sign, SPAN, STRIDE } from "./gulme.js";
 
 export const BEAT = 120000;
 const WEB = "https://web.kick.com/api/v1/", V2 = "https://kick.com/api/v2/channels/", MOST = 260, SCAN = 90 * 60000, EARS = 150; // EARS: bir çağrıda dinlenen parça; sunucunun işlem süresi sınırlı
@@ -93,9 +94,32 @@ export function makeAir(get, db, vod, load) {
     await db.save(a.id, row);
     return row;
   }
+  /** Sohbette gülenler (gulme.js). Gülme 10-20 saniye sürer, örnek almak kaçırırdı: sohbetin bütün mesajları okunur. Her çağrıda ms kadar sıradaki bölümler sayılır; bir kez sayılan saklanır. look: saymadan eldekini ver, sayılacaklara ekle. */
+  async function giggle(id, ms, look) {
+    const a = await db.one(id); let has = await db.laugh(id); if (!a || a.gone) { if (has && !has.done) await db.saveLaugh({ id, ...has, done: true }); throw new Fail("Bu yayın artık yok."); }
+    const send = (busy) => ({ curve: has?.curve || "", done: !!has?.done, busy });
+    if (look && !has) await db.saveLaugh({ id, curve: "", done: false }); if (look) return send(false);
+    if (has?.done || !(await db.claim("g:" + id, 60000))) return send(!has?.done);
+    try {
+      has = await db.laugh(id); const t0 = Date.now(), total = Math.max(0, a.live ? Math.floor(((t0 - a.start) / 1000 - 6 - SPAN) / STRIDE) + 1 : Math.floor(a.dur / STRIDE)), curve = Array.from((has?.curve || "").slice(0, total).padEnd(total, " "));
+      const todo = []; for (let i = 0; i < total; i += 12) { const gap = curve.slice(i, i + 12), lo = gap.indexOf(" "); if (lo >= 0) todo.push([i + lo, i + gap.lastIndexOf(" ") + 1]); } if (a.live) todo.reverse(); // iki dakikalık bölümler; süren yayında son dakikalar önce
+      const keep = async (done) => { has = { id, curve: curve.join(""), done }; await db.saveLaugh(has); }, late = () => Date.now() - t0 > ms; let bad = 0, n = 0;
+      await pool(todo, 6, async ([lo, hi]) => {
+        if (bad > 5 || late()) return; const from = a.start + lo * STRIDE * 1000, who = Array.from({ length: hi - lo + SPAN / STRIDE - 1 }, () => new Set()); let end = (from + who.length * STRIDE * 1000) * 1000; // Kick sondan başa 25'er mesaj verir
+        while (end > from * 1000) {
+          if (late()) break; const d = (await ask(`${WEB}chat/${a.streamer_id}/history?cursor=${end}`))?.data; if (!Array.isArray(d?.messages)) { bad++; break; }
+          for (const m of d.messages) { const k = Math.floor((when(m.created_at) - from) / (STRIDE * 1000)); if (who[k] && laughs(m.content)) who[k].add(m.user_id ?? m.sender?.id); }
+          const old = Number(d.cursor); end = d.messages.length && old < end ? old : 0; // 0: daha eski mesaj yok
+        }
+        // süre dolduysa bölümün okunan sonu kalır, başı sonraki çağrıya
+        for (let i = lo + Math.max(0, Math.ceil((end / 1000 - from) / (STRIDE * 1000))); i < hi; i++) curve[i] = sign(new Set(who.slice(i - lo, i - lo + SPAN / STRIDE).flatMap((s) => [...s])).size); if (++n % 25 === 0) await keep(false);
+      });
+      await keep(!curve.includes(" ") && !a.live && Date.now() > a.start + (a.dur + 900) * 1000); return send(false);
+    } finally { await db.free("g:" + id); }
+  }
 
   return {
-    /** İki dakikada bir: canlıları say, bitenleri kapat, sırası gelen yayıncıların listesini tazele, yeni biten yayınların sohbetine bak, kayıt adreslerini hazırla. */
+    /** İki dakikada bir: canlıları say, bitenleri kapat, sırası gelen yayıncıların listesini tazele, yeni biten yayınların sohbetine bak, kayıt adreslerini hazırla, yarım kalan sayımları sürdür. */
     async pulse() {
       if (!(await db.claim("beat", BEAT - 15000))) return { fresh: true };
       const t0 = Date.now(), team = await db.team(), [{ live, whole }, was] = await Promise.all([liveNow(), db.open()]), by = new Map(team.map((s) => [s.id, s]));
@@ -110,6 +134,7 @@ export function makeAir(get, db, vod, load) {
       const need = await db.unfound(40), pick = [...need.splice(0, 4), ...need.sort(() => Math.random() - 0.5).slice(0, 4)]; let bad = 0; // en yeniler, yanında rastgele birkaçı: takılan biri sırayı kesmesin
       await pool(pick, 4, async (a) => { if (bad > 2 || Date.now() - t0 > 25000) return; if (!by.has(a.streamer_id)) return db.save(a.id, { master: "" }); try { await db.save(a.id, { master: (await vod.info({ url: `https://kick.com/${by.get(a.streamer_id).slug}/videos/${a.id}` })).master }); } catch (e) { if (!(e instanceof Fail) || e.later) bad++; else if (!a.live) await db.save(a.id, { master: "" }); } });
       if (Date.now() - t0 < 35000) for (const a of await db.bare(5)) if (Date.now() - t0 < 45000) await fill({ chat: [], crowd: [], ...a }, 18);
+      for (const x of await db.waiting(6)) if (Date.now() - t0 < 30000) await giggle(x.id, 8000).catch(() => {}); // açılan yayının yarım kalan gülme sayımı kendiliğinden tamamlanır
       if (await db.claim("sweep", 86400000)) await db.sweep(t0 - 31 * 86400000);
       return { live: now.size + extra.length, scanned: turn.size, ready: pick.length - bad, took: Date.now() - t0 };
     },
@@ -149,6 +174,7 @@ export function makeAir(get, db, vod, load) {
         await keep(!curve.includes(" ") && !a.live && Date.now() > a.start + (a.dur + 900) * 1000); return send(false);
       } finally { await db.free("l:" + id); }
     },
+    laugh: ({ id, look }) => giggle(id, 20000, look),
     /** Klibin alındığı yayın ve klibin oradaki saniyesi */
     async where({ id }) {
       if (!/^clip_\w{10,40}$/.test(id || "")) throw new Fail("Bu klibin yayını bilinmiyor.");
