@@ -13,7 +13,7 @@ import { cutter } from "./kirp.js";
 import { addMedia, addSound, asPlaylist, isFilm, openMedia } from "./media.js";
 import * as mixer from "./mix.js";
 import { Cancelled, QUALITIES, ZOOM, canMake, fetchVideo, makeVideo, savedVideo } from "./studio.js";
-import { $, ago, clock, closeSheet, dateShort, esc, face, icon, mb, oops, sheet, sheetOpen, store, time, toast, uid, weekShort } from "./ui.js";
+import { $, ago, clock, closeSheet, dateShort, dayName, esc, face, icon, mb, oops, sheet, sheetOpen, store, time, toast, uid, weekday, weekShort } from "./ui.js";
 import { dayOf } from "./kick.js";
 import { attach } from "./player.js";
 import { bindPanel, bindTouch, closeLayers, drawLayers, hushLayers, laneLayers, layerActions, layerChips, layerPanel, paintPresets, syncLayers, unlockLayers } from "./ust.js";
@@ -55,7 +55,7 @@ export const view = {
     if (E.big) shrink();
     Object.assign(E, { pid: id, sel: null, snd: null, lay: null, ltool: null, hold: false, want: null, clip: null, more: false, shape: false, tool: "kes", before: null, at: 0, playing: false, src: null });
     return `<header class="hero slim"><div class="head"><a class="ico" href="#/projeler" aria-label="Projelere dön">${icon("left")}</a><input type="text" class="name grow" id="pname" maxlength="80" aria-label="Proje adı"><span class="faces" id="here"></span><button class="ico" data-a="projectMenu" aria-label="Proje seçenekleri">${icon("dots")}</button></div></header>
-    <div class="in editor split"><div><div id="ejob"></div><div class="stage"><div class="screen" id="escreen"><img id="ebg" alt=""><video id="ev" playsinline preload="metadata"></video><img id="eimg" alt=""><canvas id="ecv"></canvas><button class="ico grow4" data-a="big" aria-label="Tam ekranda izle">${icon("full")}</button></div><div class="bar" id="ebar"></div><div id="elane"></div>
+    <div class="in editor split"><div><div id="ejob"></div><div class="stage"><div class="screen" id="escreen"><img id="ebg" alt=""><video id="ev" playsinline preload="metadata"></video><img id="eimg" alt=""><canvas id="ecv"></canvas><button class="ico grow4" data-a="big" aria-label="Tam ekranda izle">${icon("full")}</button></div><div id="edays" class="tape"></div><div class="bar" id="ebar"></div><div id="elane"></div>
       <div class="row"><button class="play" data-a="playAll" id="eplay" aria-label="Oynat">${icon("play")}</button><input type="range" class="vol" id="eseek" min="0" step="0.1" value="0" aria-label="Videonun neresi"><span class="num grow" id="eclock"></span><button class="btn main" data-a="makeSheet">${icon("film")} Videoyu hazırla</button></div><button class="ico" id="ebigx" data-a="small" aria-label="Tam ekrandan çık">${icon("x")}</button></div><div id="etop"></div><div id="edone" class="stack"></div></div>
       <div><div id="esound"></div><div id="eitems"></div><div id="emore"></div><div id="elog"></div></div></div>`;
   },
@@ -80,13 +80,16 @@ function draw(id) {
   const slid = ["#eitems .tools", "#eitems .looks", "#esound .tools", "#esound .looks", "#elane .chips"].map((q) => [q, $(q)?.scrollLeft]), rows = $("#esound .caps4")?.scrollTop; // yenilenince yana kaydırılan yer kaybolmasın
   const shape = (f) => `<i class="shape" style="--r:${ratio(f)}"></i>`;
   part("etop", `<div class="chips"><button class="chip" data-a="shape" aria-expanded="${E.shape}">${shape(p.format)} Ekran ${esc(p.format)}</button>${its.some((i) => shotAt(clipOf(i))) ? `<button class="chip" data-a="days" aria-pressed="${days()}">${icon("clock")} Tarihler</button>` : ""}${U.length ? `<button class="chip" data-a="undo">${icon("undo")} Geri al</button>` : ""}</div>${E.shape ? `<div class="shapes">${FORMATS.map(([f, n]) => `<button data-a="format" data-f="${f}" aria-pressed="${p.format === f}">${shape(f)}<b class="num">${f}</b><span>${n}</span></button>`).join("")}</div>` : ""}`);
-  $("#ebar").classList.toggle("days", days()); part("ebar", strip(every));
+  const when = days() && its.some((i) => shotAt(clipOf(i))) ? dated(its) : null; part("edays", when ? tape(its, when) : ""); $("#eitems").classList.toggle("dated", !!when);
+  if (when && E.shown !== E.want) { const d = $("#edays"), b = d.querySelector("[aria-current=true]"); if (b && d.clientWidth) { E.shown = E.want; d.scrollTo({ left: b.offsetLeft - (d.clientWidth - b.offsetWidth) / 2, behavior: "smooth" }); } } else if (!when) E.shown = null; // oynayan klibin tarihi ortaya gelsin
+  part("ebar", every.map((i) => `<button data-a="select" data-id="${i.id}" style="flex:${span(i)} 1 0;--c:${i.end ? "var(--dim)" : hue(clipOf(i))}" aria-label="${esc(clipOf(i)?.title)}" aria-current="${i.id === E.want}"></button>`).join(""));
   part("elane", every.length ? lane(tops, mix, sum) : ""); part("esound", mine ? soundPanel(mine, sum) : top4 ? layerPanel(top4, sum) : ""); paintPresets(); if (rows && $("#esound .caps4")) $("#esound .caps4").scrollTop = rows;
   if (!E.playing && !E.big) $("#eclock").innerHTML = `<b class="big" style="font-size:20px">${time(sum)}</b><br><span class="small dim">${its.length} parça</span>`;
   const cap = (id) => every.filter((i) => i.id === id).map(capRow).join(""), top = cap("intro"), tail = cap("outro");
   const joint = (id) => { const k = every.findIndex((i) => i.id === id); return k > 0 ? jointRow(id, joinOf(p, every, k)) : ""; };
-  part("eitems", namesRow(p) + top + (its.length ? its.map((i, k) => joint(i.id) + row(i, k, its.length)).join("") + joint("outro") + tail + `<a class="btn wide" style="margin-top:12px" href="#/klipler">${icon("plus")} Klip ekle</a><button class="btn wide" style="margin-top:8px" data-a="addMedia">${icon("pic")} Kendi videonu veya görselini ekle</button><button class="btn wide" style="margin-top:8px" data-a="addSound">${icon("note")} Ses dosyası ekle</button><button class="btn wide" style="margin-top:4px;background:none" data-a="addLink">${icon("link")} Bağlantıyla ekle (Kick, YouTube)</button>`
+  part("eitems", namesRow(p) + top + (its.length ? its.map((i, k) => joint(i.id) + row(i, k, its.length, when)).join("") + joint("outro") + tail + `<a class="btn wide" style="margin-top:12px" href="#/klipler">${icon("plus")} Klip ekle</a><button class="btn wide" style="margin-top:8px" data-a="addMedia">${icon("pic")} Kendi videonu veya görselini ekle</button><button class="btn wide" style="margin-top:8px" data-a="addSound">${icon("note")} Ses dosyası ekle</button><button class="btn wide" style="margin-top:4px;background:none" data-a="addLink">${icon("link")} Bağlantıyla ekle (Kick, YouTube)</button>`
     : `<div class="empty"><b>Projede klip yok</b><p>Kliplerdeki artıya dokun, buraya sırayla dizilsinler.</p><a class="btn main" href="#/klipler">Klip seç</a><button class="btn" data-a="addMedia">Kendi videonu veya görselini ekle</button><button class="btn" data-a="addLink">Bağlantıyla ekle (Kick, YouTube)</button></div>` + tail));
+  const st = $(".stage"); st.classList.toggle("tall", !E.big && st.offsetHeight + 350 > innerHeight); // telefonda listeye yer kalmıyorsa görüntü tepede durmaz, kayıp gider
   for (const [q, x] of slid) { const el = x && $(q); if (el) el.scrollLeft = x; }
   part("emore", `<button class="btn wide" style="margin-top:4px;background:none" data-a="moreTools" aria-expanded="${E.more}">${icon(E.more ? "up" : "down")} Gelişmiş seçenekler</button>${E.more ? `<div class="stack" style="gap:8px;margin-top:4px">${Object.keys(ENDS).map((k) => { const c = endClip(p, k); return `<button class="pick" data-a="endSheet" data-n="${k}">${c ? `<img class="mini" src="${esc(c.thumb)}" alt="">` : icon("film")}<span class="grow" style="min-width:0"><b>${ENDS[k]} değiştir</b><br><span class="small dim cut" style="display:block">${p[k] ? "Bu projeye özel: " + esc(c?.title) : c ? "Ortak " + k : "Seçilmedi"}</span></span>${icon("right")}</button>`; }).join("")}${Object.keys(ENDS).map((k) => { const s = endSound(p, k); return `<button class="pick" data-a="endSound" data-n="${k}"><span class="badge">${icon("note")}</span><span class="grow" style="min-width:0"><b>${ENDS[k]} sesi</b><br><span class="small dim cut" style="display:block">${p[k + "_ses"] ? "Bu projeye özel: " + esc(s?.clip.title) : p.ses?.[k]?.off ? "Bu projede ek ses yok" : s ? "Ortak ses: " + esc(s.clip.title) : "Ek ses seçilmedi"}</span></span>${icon("right")}</button>`; }).join("")}</div>` : ""}`);
   const r = ready.get(id), vids = vals("videos").filter((v) => v.project_id === id).sort((a, b) => b.at - a.at), P = { unlisted: "Liste dışı", private: "Gizli", public: "Herkese açık" };
@@ -102,18 +105,26 @@ function draw(id) {
 const joinName = (j) => JOINS.find((x) => x[0] === j.k)?.[1] || "Geçiş";
 const jointRow = (id, j) => `<div class="joint"><button class="${j ? "on" : ""}" data-a="joinSheet" data-id="${id}">${icon(j ? "trans" : "plus")} ${j ? `${joinName(j)} <span class="num">${secs(j.s)}</span>` : "Geçiş"}</button></div>`;
 const capRow = (i) => `<button class="cap" data-a="select" data-id="${i.id}"><img class="mini" src="${esc(clipOf(i).thumb)}" alt=""><span style="min-width:0"><b>${ENDS[i.id]}</b><br><span class="small dim num">${S.projects.get(E.pid)?.[i.id] ? "Bu projeye özel" : "Her projede"} · ${time(span(i))}</span></span></button>`;
-// ---- tarihler: klibin çekildiği gün, altında saati. "Tarihler" düğmesiyle açılır, bu cihazda hatırlanır; videoya girmez. Kendi videonun ve görselin çekim zamanı bilinmez, yazılmaz. ----
+// ---- tarihler: her klibin günü, saati ve önceki klipten ne kadar sonra olduğu. "Tarihler" düğmesiyle açılır, bu cihazda hatırlanır; videoya girmez. Kendi videonun ve görselin çekim zamanı bilinmez. ----
 const days = () => store.get("days", false), shotAt = (c) => (c?.created && !isMedia(c) ? c.created : null);
-/** Görüntünün altındaki şerit: uzunluğuna göre klipler. Tarihler açıkken aynı günün yan yana klipleri tek gün yazısının altında toplanır, saat her klibin kendi üstündedir; dar klipte önce saat ve ay, sonra gün de gizlenir. */
-function strip(every) {
-  const seg = (i, flex) => `<button data-a="select" data-id="${i.id}" style="${flex}--c:${i.end ? "var(--dim)" : hue(clipOf(i))}" aria-label="${esc(clipOf(i)?.title)}" aria-current="${i.id === E.want}"></button>`;
-  if (!days()) return every.map((i) => seg(i, `flex:${span(i)} 1 0;`)).join("");
-  const runs = []; for (const i of every) { const at = i.end ? null : shotAt(clipOf(i)), d = at ? dayOf(at) : "", r = runs.at(-1); if (r?.d === d) r.list.push([i, at]); else runs.push({ d, list: [[i, at]] }); }
-  return runs.map((r) => `<span class="run ${r.d ? "" : "none"}" style="flex:${r.list.reduce((s, [i]) => s + span(i), 0)} 1 ${(r.list.length - 1) * 3}px"><b>${r.d ? dateShort(r.list[0][1]).replace(" ", "<i> ") + "</i>" : ""}</b><span class="segs">${r.list.map(([i, at]) => `<span class="seg" style="flex:${span(i)} 1 0"><small class="num">${at ? clock(at) : ""}</small>${seg(i, "")}</span>`).join("")}</span></span>`).join("");
+/** İki an arası, ekranda yazan dakikalara göre: "3 saat 5 dk sonra" */
+const apart = (a, b) => { const m = Math.floor(b / 60000) - Math.floor(a / 60000), n = Math.abs(m), d = Math.floor(n / 1440), h = Math.floor((n % 1440) / 60); return [[d && d + " gün", h && h + " saat", !d && n % 60 && (n % 60) + " dk"].filter(Boolean).join(" "), m < 0 ? "önce" : "sonra"]; };
+/** Parça -> { at, far: [süre, sonra/önce], text }; fark, tarihi bilinen bir önceki klibe göredir. */
+function dated(its) {
+  let p = null;
+  return new Map(its.map((i, k) => {
+    const at = shotAt(clipOf(i)); if (!at) return [i.id, null];
+    const near = p?.k === k - 1, same = p && (p.clip === i.clip_id ? "aynı klip" : apart(p.at, at)[0] ? "" : "aynı anda"), far = !p ? null : same ? [near ? "öncekiyle" : `${p.k + 1}. kliple`, same] : near ? apart(p.at, at) : [`${p.k + 1}. klipten`, apart(p.at, at).join(" ")];
+    const text = !p ? "" : same || !near ? far.join(" ") : "öncekinden " + far.join(" "); p = { at, k, clip: i.clip_id };
+    return [i.id, { at, far, text }];
+  }));
 }
-function row(i, k, n) {
-  const c = clipOf(i), open = i.id === E.sel, fx = i.fx || {}, at = days() && shotAt(c), cut = c && c.kind !== "image" && !fx.fz && (i.start_s > edges(c)[0] + 0.05 || i.end_s < edges(c)[1] - 0.05);
-  return `<div class="item ${open ? "sel" : ""}" data-item="${i.id}" style="--c:${manOf(i.card) ? hueOf(i.card.sid) : hue(c)}"><div class="line"><span class="grip" aria-hidden="true">${icon("grip")}</span><button class="open" data-a="select" data-id="${i.id}" aria-expanded="${open}"><span class="shot">${at ? `<span class="day"><b>${dateShort(at)} ${weekShort(at)}</b><small class="num">${clock(at)}</small></span>` : ""}<span class="pic"><img src="${esc(c?.thumb)}" alt="" loading="lazy"><span>${k + 1}</span></span></span><span style="min-width:0"><b class="cut" style="display:block">${esc(c?.title || "Klip yükleniyor")}</b><span class="small dim cut num" style="display:block">${esc(nameOf(i))}${c?.source ? " · #" + esc(roomLabel(c.source)) : ""} · ${time(span(i))}${cut ? " kısaltıldı" : ""}${fx.fz ? " · donmuş kare" : ""}${fx.sp ? " · " + times(fx.sp) : ""}${fx.rv ? " · ters" : ""}${i.volume !== 1 ? ` · ses %${Math.round(i.volume * 100)}` : ""}</span>${i.note ? `<span class="small cut" style="display:block">${esc(i.note)}</span>` : ""}</span></button></div>${open && c ? panel(i, c, k, n) : ""}</div>`;
+/** Görüntünün altında yana kayan tarihler: her klip okunur boyda, aralarında fark. Dokununca o klibin görüntüsü gelir. */
+const tape = (its, when) => its.map((i, k) => { const w = when.get(i.id); return `${w?.far ? `<span class="far num">${w.far.join("<br>")}</span>` : k ? `<span class="far"></span>` : ""}<button data-a="goClip" data-id="${i.id}" style="--c:${hue(clipOf(i))}" aria-current="${i.id === E.want}"><i class="num">${k + 1}</i><span>${w ? `${dateShort(w.at)} ${weekShort(w.at)}<b class="num">${clock(w.at)}</b>` : "Tarihi<br>yok"}</span></button>`; }).join("");
+const whenRow = (w) => `<div class="when">${w ? `<b>${dayName(dayOf(w.at))} ${weekday(dayOf(w.at))}</b><span class="num">Saat <b>${clock(w.at)}</b>${w.text ? `<span class="dim"> · ${w.text}</span>` : ""}</span>` : `<span class="dim">Tarihi yok, kendi dosyan</span>`}</div>`;
+function row(i, k, n, when) {
+  const c = clipOf(i), open = i.id === E.sel, fx = i.fx || {}, cut = c && c.kind !== "image" && !fx.fz && (i.start_s > edges(c)[0] + 0.05 || i.end_s < edges(c)[1] - 0.05);
+  return `<div class="item ${open ? "sel" : ""}" data-item="${i.id}" style="--c:${manOf(i.card) ? hueOf(i.card.sid) : hue(c)}">${when ? whenRow(when.get(i.id)) : ""}<div class="line"><span class="grip" aria-hidden="true">${icon("grip")}</span><button class="open" data-a="select" data-id="${i.id}" aria-expanded="${open}"><span class="pic"><img src="${esc(c?.thumb)}" alt="" loading="lazy"><span>${k + 1}</span></span><span style="min-width:0"><b class="cut" style="display:block">${esc(c?.title || "Klip yükleniyor")}</b><span class="small dim cut num" style="display:block">${esc(nameOf(i))}${c?.source ? " · #" + esc(roomLabel(c.source)) : ""} · ${time(span(i))}${cut ? " kısaltıldı" : ""}${fx.fz ? " · donmuş kare" : ""}${fx.sp ? " · " + times(fx.sp) : ""}${fx.rv ? " · ters" : ""}${i.volume !== 1 ? ` · ses %${Math.round(i.volume * 100)}` : ""}</span>${i.note ? `<span class="small cut" style="display:block">${esc(i.note)}</span>` : ""}</span></button></div>${open && c ? panel(i, c, k, n) : ""}</div>`;
 }
 export const secs = (v) => String(Math.round(v * 10) / 10).replace(".", ",") + " sn", times = (v) => String(Math.round(v * 100) / 100).replace(".", ",") + "×";
 const pct = (v, c) => ((v / c.duration) * 100).toFixed(2);
@@ -1010,6 +1021,7 @@ export const actions = {
     linkSheet({ pid, done: async (c, open) => { if ((await addClips(pid, [c.id])) && open && E.pid === pid) { show(all().findIndex((i) => i.id === items().at(-1)?.id), { play: false }); toast("Sona eklendi. Tutup istediğin yere taşı."); } } });
   },
   days: () => { store.set("days", !days()); render(); },
+  goClip: (d) => { const k = all().findIndex((i) => i.id === d.id); if (k < 0) return; E.solo = false; E.until = 0; show(k); },
   projectMenu: () => {
     const p = S.projects.get(E.pid);
     sheet(p.name, `<button class="btn wide" id="pc">${icon("copy")} Projenin kopyasını çıkar</button><button class="btn bad wide" id="pd">${icon("trash")} Projeyi sil</button>`);
