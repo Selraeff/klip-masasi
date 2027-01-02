@@ -2,7 +2,7 @@
 import { backend } from "./backend.js";
 import { chunk, middle, talk } from "./akis.js";
 import { boxes, gradeHtml, picture, ranger, words } from "./kirp.js";
-import { attach, BEHIND, datesOf, detach, grades, rest, snap, wake, warm } from "./player.js";
+import { attach, BEHIND, choose, datesOf, detach, grades, rest, snap, wake, warm } from "./player.js";
 import { S, render, target } from "./state.js";
 import { alive, known, signals, SAY, thumbOf, times } from "./yayinlar.js";
 import { $, clock, count, dateShort, dayName, esc, icon, oops, sheet, store, toast } from "./ui.js";
@@ -115,7 +115,28 @@ function playBtn() {
   const wait = !X.up && !X.lost, on = wait || (X.v && !X.v.paused), b = $("#aplay"), box = $("#avbox"); if (b) { b.innerHTML = icon(on ? "pause" : "play"); b.setAttribute("aria-label", on ? "Durdur" : "Oynat"); }
   box?.classList.toggle("wait", wait); box?.classList.toggle("halt", !on); const l = $("[data-look]"); if (l) set(l, on ? `${icon("pause")} Durdur` : `${icon("play")} Kesiti izle`);
 }
+// ---- izleme kalitesi: seçim bütün yayınlarda hatırlanır, 0 otomatik ----
+const wish = () => store.get("watchq", 0);
+/** Yayının verdiği kaliteler bir kez okunur; kesit penceresi de buradan alır */
+const kinds = (me) => (me.kinds ||= grades(me.src, 0).then((l) => { me.all = l; me.grades = l.filter((x) => x.h >= 360); if (X === me) { gradeBtn(); if (me.C) drawCut(); } return l; }).catch((e) => { me.kinds = null; throw e; }));
+const fits = (q) => X.all?.find((x) => x.h <= q) || X.all?.at(-1);
+function gradeBtn() {
+  const b = $("#aq"), v = X?.v; if (!b || !v) return; const now = Math.min(v.videoWidth, v.videoHeight), to = wish() && fits(wish()); b.hidden = !now;
+  b.classList.toggle("go", !!to && to.h !== now); b.setAttribute("aria-label", `İzleme kalitesi: ${to ? to.name : "otomatik"}`);
+}
+/** Dişlinin altındaki küçük liste */
+async function gradeMenu() {
+  const me = X; if (!me?.v) return; let l = me.all; if (!l) try { l = await kinds(me); } catch { return toast("Kaliteler şu an alınamadı, birazdan yeniden dene."); } if (X !== me) return;
+  const on = wish() ? fits(wish())?.h : 0, now = Math.min(me.v.videoWidth, me.v.videoHeight), m = $("#agm");
+  m.innerHTML = [{ h: 0, name: on ? "Otomatik" : `Otomatik <small>${l.find((x) => x.h === now)?.name || ""}</small>` }, ...l].map((x) => `<button type="button" role="menuitemradio" data-a="airSet" data-q="${x.h}" aria-checked="${x.h === on}"><span>${x.name}</span>${x.h === on ? icon("check") : ""}</button>`).join(""); m.hidden = false; $("#aq").setAttribute("aria-expanded", "true");
+}
+const menuOff = () => { const m = $("#agm"); if (!m || m.hidden) return false; m.hidden = true; $("#aq").setAttribute("aria-expanded", "false"); return true; };
+document.addEventListener("click", (e) => { if (!e.target.closest?.("#agm") && menuOff()) { e.stopPropagation(); e.preventDefault(); } }, true); // dışına dokununca yalnızca liste kapanır
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") menuOff(); });
+function setGrade(q) { store.set("watchq", q); if (X?.v) { X.narrow = 0; choose(X.v, q); gradeBtn(); } }
 function wireVideo(v) {
+  v.onresize = gradeBtn;
+  v.addEventListener("narrow", () => { if (X?.v === v && ++X.narrow === 2) toast(`İnternet ${fits(wish())?.name || wish() + "p"} için yetmiyor.`, "Otomatik yap", () => setGrade(0)); });
   v.onseeked = () => { if (X?.v !== v) return; if (X.want !== null && Math.abs(v.currentTime - X.want) > 0.3 && v.readyState) v.currentTime = X.want; else X.want = null; head(); };
   v.onloadedmetadata = () => { if (X?.first !== undefined && X.v === v) { const s = X.first; delete X.first; seek(s); } };
   v.ontimeupdate = () => { if (X?.v !== v) return; if (!v.seeking && X.want !== null && Math.abs(v.currentTime - X.want) < 2) X.want = null; head(); };
@@ -126,16 +147,16 @@ function wireVideo(v) {
   v.onvolumechange = () => { const b = $("#amute"); if (b) { b.classList.toggle("off", v.muted); b.setAttribute("aria-label", v.muted ? "Sesi aç" : "Sesi kapat"); } $("#aloud")?.toggleAttribute("hidden", !v.muted); };
 }
 async function start(me) {
-  me.on = true; const box = $("#avbox"), say = (html) => { if (X === me) box.querySelector(".vbox").innerHTML = html; };
+  me.on = true; me.narrow = 0; const box = $("#avbox"), say = (html) => { if (X === me) box.querySelector(".vbox").innerHTML = html; };
   const fail = (m) => { me.v = null; say(onAir() ? `<iframe class="watch" src="https://player.kick.com/${esc(who().slug)}" allow="autoplay; fullscreen" allowfullscreen title="Kick oynatıcısı"></iframe>` : `<div class="watch nov"><p>${esc(m)}</p><a class="btn sun" href="https://kick.com/${esc(who().slug)}/videos/${me.id}" target="_blank" rel="noopener">Kick'te aç</a></div>`); me.lost = m; drawAll(); playBtn(); render(); };
   if (!me.a.open && !onAir()) return fail("Bu yayını yalnızca kanalın aboneleri izleyebiliyor.");
   let src = me.a.master;
   if (!src) try { src = (await backend.air("open", { id: me.id })).master; } catch (e) { if (X === me) fail(e.message); return; }
   if (X !== me) return;
   if (fresh) box.querySelector("video").replaceWith(fresh); fresh = null; const v = (me.v = box.querySelector("video")), grow = onAir(); v.poster = thumbOf(me.a); wireVideo(v);
-  let tried = false; const go = (s) => attach(v, (me.src = s), async () => { if (X !== me) return; if (tried) return fail("Yayın bu cihazda açılamadı."); tried = true; try { go((await backend.air("open", { id: me.id })).master); } catch (e) { fail(e.message); } }, null, { grow, fit: true, ...(me.first !== undefined ? { at: me.first } : grow ? {} : { at: left.get(me.id) || 0 }) });
+  let tried = false; const go = (s) => attach(v, (me.src = s), async () => { if (X !== me) return; if (tried) return fail("Yayın bu cihazda açılamadı."); tried = true; try { go((await backend.air("open", { id: me.id })).master); } catch (e) { fail(e.message); } }, null, { grow, fit: true, q: wish(), ...(me.first !== undefined ? { at: me.first } : grow ? {} : { at: left.get(me.id) || 0 }) });
   await go(src);
-  run(me);
+  run(me); kinds(me).catch((e) => console.warn("Kaliteler:", e));
 }
 
 // ---- hızlı önizleme: küçük kalitede ikinci bir görüntü, asıl video beklemeden istenen kareyi gösterir ----
@@ -171,7 +192,7 @@ function openCut(a, b) {
   box.onclick = (e) => { const q = e.target.closest("[data-end]")?.dataset.end; if (q) settle(q); };
   C.lap = setInterval(() => { const v = X?.v; if (X?.C === C && v && !C.drag && !v.paused && !v.seeking && X.want === null && v.currentTime >= C.b - 0.05) seek(C.a, true); }, 50); // kesit baştan sona döner
   seek(C.a, true); drawCut();
-  if (!me.grades) grades(me.src).then((l) => { me.grades = l; if (X === me && me.C) drawCut(); }).catch((e) => console.warn("Kaliteler:", e));
+  if (!me.grades) kinds(me).catch((e) => console.warn("Kaliteler:", e));
 }
 /** Uçların karesi: ilk görüntü ve son görüntü */
 const spot = (q) => (q === "a" ? X.C.a : Math.max(X.C.a, X.C.b - 0.08));
@@ -294,8 +315,8 @@ const lostHtml = (m) => `<div class="in"><div class="head"><a class="ico" href="
 const title = () => { const a = X?.a, s = a && who(), el = $("#aname"); if (!s || !el) return; const html = `<button type="button" class="row grow whoair" data-a="profile" data-id="${s.id}" aria-label="${esc(s.name)} profili ve geçmiş yayınları"><img class="ava" src="${esc(s.avatar)}" alt=""><span class="grow"><b class="cut">${esc(s.name)} ${icon("right")}</b><span class="small dim cut" style="display:block">${esc(a.title)}</span></span></button><a class="ico" href="https://kick.com/${esc(s.slug)}${onAir() ? "" : "/videos/" + a.id}" target="_blank" rel="noopener" aria-label="Kick'te aç">${icon("link")}</a>`; set(el, html); const v = $("#avbox video"); if (v && !v.poster) v.poster = thumbOf(a); };
 export const view = {
   html: () => `<div class="air1"><div class="in airtitle"><a class="ico" href="#/canli" aria-label="Yayınlara dön">${icon("left")}</a><div class="row grow" id="aname"><span class="dim"><i class="busy"></i> Yayın açılıyor</span></div></div>
-    <div class="airtop"><div class="avbox wait" id="avbox" data-a="airPlay"><div class="vbox"><video class="watch" playsinline></video></div><span class="bigplay">${icon("play")}</span><button class="live1" id="alivebtn" data-a="airLive" hidden>CANLI</button><button class="loud" id="aloud" data-a="airMute" hidden>${icon("vol")} Sesi aç</button><span class="over"><button class="ico" id="amute" data-a="airMute" aria-label="Sesi kapat">${icon("vol")}</button><button class="ico" data-a="airFull" aria-label="Tam ekran">${icon("full")}</button></span></div>
-      <div class="airbar"><button data-a="airHop" data-n="-60" aria-label="1 dakika geri">−1 dk</button><button data-a="airHop" data-n="-10" aria-label="10 saniye geri">−10 sn</button><button class="go" id="aplay" data-a="airPlay" aria-label="Oynat">${icon("play")}</button><button data-a="airHop" data-n="10" aria-label="10 saniye ileri">+10 sn</button><button data-a="airHop" data-n="60" aria-label="1 dakika ileri">+1 dk</button></div><p class="anow" id="anow"></p><div class="ends" id="aends" hidden></div></div>
+    <div class="airtop"><div class="avbox wait" id="avbox" data-a="airPlay"><div class="vbox"><video class="watch" playsinline></video></div><span class="bigplay">${icon("play")}</span><button class="live1" id="alivebtn" data-a="airLive" hidden>CANLI</button><button class="gradeb" id="aq" data-a="airGrade" aria-label="İzleme kalitesi" aria-haspopup="menu" aria-expanded="false" hidden>${icon("gear")}</button><button class="loud" id="aloud" data-a="airMute" hidden>${icon("vol")} Sesi aç</button><span class="over"><button class="ico" id="amute" data-a="airMute" aria-label="Sesi kapat">${icon("vol")}</button><button class="ico" data-a="airFull" aria-label="Tam ekran">${icon("full")}</button></span></div>
+      <div class="gmenu" id="agm" role="menu" aria-label="İzleme kalitesi" hidden></div><div class="airbar"><button data-a="airHop" data-n="-60" aria-label="1 dakika geri">−1 dk</button><button data-a="airHop" data-n="-10" aria-label="10 saniye geri">−10 sn</button><button class="go" id="aplay" data-a="airPlay" aria-label="Oynat">${icon("play")}</button><button data-a="airHop" data-n="10" aria-label="10 saniye ileri">+10 sn</button><button data-a="airHop" data-n="60" aria-label="1 dakika ileri">+1 dk</button></div><p class="anow" id="anow"></p><div class="ends" id="aends" hidden></div></div>
     <div class="in stack" id="abody"></div></div>`,
   draw: title, enter,
   leave: () => { if (!X) return; if (X.v && !onAir()) left.set(X.id, X.v.currentTime + 60 < total() ? here() : 0); shut(); drop(); clearInterval(X.timer); clearTimeout(X.typed); if (X.v) detach(X.v); X = null; },
@@ -310,6 +331,7 @@ addEventListener("resize", () => { if (X?.a) X.C ? drawCut() : drawChart(); });
 document.addEventListener("fullscreenchange", () => { if (X?.v) X.v.controls = !!document.fullscreenElement; });
 export const actions = {
   airPlay: (d, el, e) => { if (!X?.v || e.target.closest("iframe") || document.fullscreenElement) return; const v = X.v; if (!X.up) return void v.play().catch(() => {}); if (X.C) X.C.still = !v.paused; v.paused ? v.play().catch(oops) : v.pause(); }, airHop: (d) => { if (X?.v) seek(here() + +d.n); }, airLive: () => { if (X?.v) { X.mid = null; seek(snap(X.v, total() - BEHIND), true); } },
+  airGrade: gradeMenu, airSet: (d) => { menuOff(); setGrade(+d.q); },
   airMute: () => { if (X?.v) X.v.muted = !X.v.muted; }, airCut: () => { const b = Math.max(1, Math.round(here())); openCut(Math.max(0, b - 30), b); }, airCutOff: () => { const at = X.C.back; shut(); drawAll(); render(); seek(at, true); }, airCutSave: saveCut,
   airFull: async () => { const b = $("#avbox"), v = X?.v; if (document.fullscreenElement) return document.exitFullscreen(); if (b.requestFullscreen) { await b.requestFullscreen(); screen.orientation?.lock?.("landscape").catch(() => {}); } else v?.webkitEnterFullscreen?.(); },
 };

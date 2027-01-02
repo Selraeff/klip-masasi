@@ -16,8 +16,8 @@ function clipped(url, k) {
   return cuts.get(url);
 }
 /** Yayının verdiği görüntü kaliteleri, büyükten küçüğe: [{h: 1080, name: "1080p60", rate: bit/sn}] */
-export async function grades(url) {
-  const src = url.split("#")[0], m = new Map(); for (const { info } of levels(await readList(src), src)) { const h = tall(info); if (h >= 360 && !m.has(h)) m.set(h, { h, name: `${h}p${+(/FRAME-RATE=([\d.]+)/.exec(info)?.[1] || 0) > 45 ? 60 : ""}`, rate: +(/[:,]BANDWIDTH=(\d+)/.exec(info)?.[1] || 0) }); }
+export async function grades(url, least = 360) {
+  const src = url.split("#")[0], m = new Map(); for (const { info } of levels(await readList(src), src)) { const h = tall(info); if (h >= least && !m.has(h)) m.set(h, { h, name: `${h}p${+(/FRAME-RATE=([\d.]+)/.exec(info)?.[1] || 0) > 45 ? 60 : ""}`, rate: +(/[:,]BANDWIDTH=(\d+)/.exec(info)?.[1] || 0) }); }
   return [...m.values()].sort((a, b) => b.h - a.h);
 }
 /** Oynatıcı önceden indirilir ki yayına dokununca beklenmesin. */
@@ -32,11 +32,24 @@ export const snap = (v, s) => { const h = players.get(v), f = h && fragAt(h, s);
 /** İndirmeyi durdurur / istenen yerden sürdürür. Sürüklerken internet önizlemeye kalsın diye. */
 export const rest = (v) => { players.get(v)?.stopLoad(); };
 export const wake = (v, at) => { quicks.get(v)?.(at); players.get(v)?.startLoad(at); };
+// İzlerken elle seçilen kalite (how.q): 0 otomatik, yoksa en çok o boy.
+const turns = new WeakMap(), sizeOf = (l) => Math.min(l.width || l.height, l.height), levelFor = (h, q) => Math.max(0, h.levels.findLastIndex((l) => sizeOf(l) <= q));
+/** Safari kendisi oynatırken kalite seçilemez; seçilen boyun kendi listesi açılır */
+async function single(url, q) { try { const all = levels(await readList(url), url).filter((l) => tall(l.info)).sort((a, b) => tall(a.info) - tall(b.info)); return (all.filter((l) => tall(l.info) <= q).at(-1) || all[0])?.url || url; } catch { return url; } }
+/** Kaliteyi oynarken değiştirir. İnternet hızlıysa hemen geçer; yavaşsa görüntü kesilmesin diye inmiş bölüm bitince geçer. */
+export function choose(video, q) {
+  const t = turns.get(video), h = players.get(video); if (!t || (t.how.q || 0) === q) return; t.how.q = q;
+  if (!h) return void t.redo({ at: video.readyState ? video.currentTime : t.how.at });
+  if (!h.levels.length) return; // liste gelince seçim uygulanır
+  const i = q ? levelFor(h, q) : -1, l = h.levels[q ? i : h.nextAutoLevel], at = video.currentTime, into = Math.max(1, at - (fragAt(h, at)?.start ?? at));
+  if (!inBuffer(video) || (l && l.bitrate * 1.25 * into < h.bandwidthEstimate * 0.7)) h.currentLevel = i; else h.nextLevel = i;
+}
 /** İnternet yetişmeyip görüntü beklerse kalite bir kademe iner; iki dakika sorunsuz giderse geri çıkar. */
 function steady(video, h, gone) {
   let was = null, calm = 0, from = Date.now(); const mark = () => { from = Date.now(); };
   const slow = () => {
     if (video.seeking || Date.now() - from < 3000 || video.duration - video.currentTime < 14) return; // yeni açıldı, sarıldı ya da kaydın ucunda
+    if (!h.autoLevelEnabled) return void video.dispatchEvent(new Event("narrow")); // kaliteyi kullanıcı seçmiş, kendiliğinden düşürülmez
     if (was === null) was = h.autoLevelCapping; h.autoLevelCapping = Math.max(0, h.levels.findIndex((l) => l.height >= 360), h.loadLevel - 1);
     clearTimeout(calm); calm = setTimeout(() => { h.autoLevelCapping = was; was = null; }, 120000);
   };
@@ -88,14 +101,16 @@ const inBuffer = (v, at = v.currentTime) => { for (let i = 0; i < v.buffered.len
 const nudge = (v) => { v.currentTime = Math.max(0, Math.min(v.currentTime + 0.05, (v.duration || Infinity) - 0.1)); };
 
 // own: kendi videon, {text: oynatma listesi, auth: okuma izni}. Dosya Drive'da kapalı durduğu için her istek izinle gider.
-// how: {grow: yayın hâlâ sürüyor, at: kaçıncı saniyeden başlasın, fit: kalite ekrandaki boyu aşmasın, low: küçük önizleme, en çok 360p}
+// how: {grow: yayın hâlâ sürüyor, at: kaçıncı saniyeden başlasın, fit: kalite ekrandaki boyu aşmasın, low: küçük önizleme, en çok 360p, q: elle seçilen kalite}
 export async function attach(video, url, onError = () => {}, own = null, how = {}) {
   detach(video);
   video.dataset.src = url; video.onerror = null;
+  const redo = (more) => { const next = { ...how, ...more, go: !video.paused || how.go }; attach(video, url, onError, own, next).then(() => { if (next.go && turns.get(video)?.how === next) video.play().catch(() => {}); next.go = false; }); }; // oynuyorduysa yeni kaynakta da oynar
+  turns.set(video, { how, redo });
   const cut = own ? null : cutOf(url), begin = () => { if (how.at !== undefined) video.addEventListener("loadedmetadata", () => { video.currentTime = how.at; }, { once: true }); };
   if (native(video) && !own && !cut && !how.grow && !how.low) {
-    begin();
-    video.onerror = onError; video.src = url;
+    const src = how.q ? await single(url, how.q) : url; if (video.dataset.src !== url || !video.isConnected) return;
+    begin(); video.onerror = onError; video.src = src;
     // Video asla baştan açılmaz: önce dürtülür, yetmezse biraz geri gidip sarılan yere dönülür.
     let goal = null;
     guard(video, 4000, () => null, (n) => {
@@ -111,12 +126,12 @@ export async function attach(video, url, onError = () => {}, own = null, how = {
     const Hls = (await (lib ||= import(URL_HLS))).default;
     if (video.dataset.src !== url || !video.isConnected) return; // bu arada başka klibe geçildi
     if (cut) { own = { text: await clipped(url, cut) }; if (video.dataset.src !== url || !video.isConnected) return; }
-    if (!Hls.isSupported()) { if (own) return onError(); video.onerror = onError; begin(); video.src = url; return; }
+    if (!Hls.isSupported()) { if (own) return onError(); const src = how.q ? await single(url, how.q) : url; if (video.dataset.src !== url) return; video.onerror = onError; begin(); video.src = src; return; }
     const policy = structuredClone(Hls.DefaultConfig.fragLoadPolicy); policy.default.maxTimeToFirstByteMs = own?.auth ? 10000 : 5000;
     let aimed = false; const h = new Hls({ ...room(how), fragLoadPolicy: policy, ...(how.at !== undefined && { startPosition: how.at }), ...(how.grow && { liveSyncDuration: BEHIND, pLoader: growing(Hls.DefaultConfig.loader, (t) => { if (!aimed && t.includes("#EXTINF")) { aimed = true; h.config.liveSyncDuration = Math.max(1, behind(t) - 0.1); } }) }), ...(own?.auth && { xhrSetup: async (x, to) => { if (to.startsWith("blob:")) return; const h = await own.auth(); if (!x.readyState) x.open("GET", to, true); for (const k in h) x.setRequestHeader(k, h[k]); } }) });
-    players.set(video, h); if (how.low) h.on(Hls.Events.MANIFEST_PARSED, () => { h.loadLevel = Math.max(0, h.levels.findLastIndex((l) => l.height <= (speed < 5e6 ? 160 : 360))); }); if (how.fit) steady(video, h, Hls.Events.DESTROYING);
+    players.set(video, h); if (how.low) h.on(Hls.Events.MANIFEST_PARSED, () => { h.loadLevel = Math.max(0, h.levels.findLastIndex((l) => l.height <= (speed < 5e6 ? 160 : 360))); }); if (how.fit) { steady(video, h, Hls.Events.DESTROYING); h.on(Hls.Events.MANIFEST_PARSED, () => { if (how.q) h.startLevel = h.loadLevel = levelFor(h, how.q); }); }
     // Bu cihaz indikçe oynatmayı kaldırmazsa parçalar bütün olarak alınır.
-    const again = () => { const on = !video.paused; attach(video, url, onError, own, { ...how, whole: true, at: video.currentTime || how.at }); if (on) video.play().catch(() => {}); };
+    const again = () => redo({ whole: true, at: video.currentTime || how.at });
     let healed = false, frag = null, done = 0, lost = 0;
     if (how.at !== undefined || how.grow) h.on(Hls.Events.LEVEL_LOADED, (_, e) => readDates(video, e.details.fragments));
     h.on(Hls.Events.FRAG_LOADING, (_, e) => { frag = e.frag; });
@@ -137,4 +152,4 @@ export async function attach(video, url, onError = () => {}, own = null, how = {
     guard(video, own?.auth ? 9000 : 3000, () => done + (frag?.stats.loaded || 0), (n) => { if (how.fit && !how.whole && n === 3 && done > 1e6) again(); else if (inBuffer(video)) nudge(video); else if (h.levels.length) { h.stopLoad(); h.startLoad(video.currentTime); } });
   } catch { lib = null; onError(); }
 }
-export function detach(video) { if (!video) return; guards.get(video)?.(); guards.delete(video); players.get(video)?.destroy(); players.delete(video); dates.delete(video); }
+export function detach(video) { if (!video) return; guards.get(video)?.(); guards.delete(video); players.get(video)?.destroy(); players.delete(video); dates.delete(video); turns.delete(video); }
