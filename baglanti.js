@@ -1,7 +1,7 @@
 // Bağlantıyla ekleme: Kick klibi olduğu gibi, Kick yayını seçilen aralığıyla, YouTube videosu ise elindeki dosyasından seçilen aralıkla eklenir.
 import { S } from "./state.js";
 import { backend } from "./backend.js";
-import { boxes, ranger, words } from "./kirp.js";
+import { boxes, picture, ranger, words } from "./kirp.js";
 import { addMedia } from "./media.js";
 import { attach, detach } from "./player.js";
 import { vodLink } from "./yayin.js";
@@ -53,17 +53,6 @@ export function linkSheet({ pid = null, done }) {
     };
     wire(at);
   }
-  /** Kartın resmi seçilen bölümün başından olsun */
-  async function picture(at) {
-    const v = video(); if (!v?.videoWidth) return null;
-    try {
-      v.pause(); const to = Math.min(at + 0.5, (v.duration || Infinity) - 0.1);
-      if (Math.abs(v.currentTime - to) > 0.05) await new Promise((ok, no) => { const t = setTimeout(no, 8000); v.addEventListener("seeked", () => { clearTimeout(t); ok(); }, { once: true }); v.currentTime = to; });
-      const k = 360 / Math.max(v.videoWidth, v.videoHeight), c = document.createElement("canvas"); c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
-      c.getContext("2d").drawImage(v, 0, 0, c.width, c.height); return c.toDataURL("image/jpeg", 0.72);
-    } catch { return null; }
-  }
-
   box.addEventListener("input", (e) => {
     if (tidy(e.target)) show();
   });
@@ -84,7 +73,7 @@ export function linkSheet({ pid = null, done }) {
         go.textContent = "Ekleniyor…"; return await finish(await backend.kick("clip", { url }));
       }
       const from = read("from"), to = read("to"), title = form.n.value.trim();
-      if (mode === "vod") { go.textContent = "Ekleniyor…"; return await finish(await backend.vod("add", { url, from, to, title, thumb: await picture(from) })); }
+      if (mode === "vod") { go.textContent = "Ekleniyor…"; return await finish(await backend.vod("add", { url, from, to, title, thumb: await picture(video(), from) })); }
       const say = (p) => { const el = $("#mjob"); if (el && form.isConnected) el.innerHTML = `<p style="margin-bottom:8px"><b>Hazırlanıp yükleniyor, %${Math.round(p * 100)}</b><br><span class="small dim">Bitene kadar bu ekranı açık tut.</span></p><div class="prog"><i style="--p:${p * 0.98}"></i></div>`; };
       go.textContent = "Ekleniyor…"; video()?.pause(); say(0);
       await finish(await addMedia(file, { id: "m-" + uid(), title: (title || file.name.replace(/\.[^.]+$/, "")).slice(0, 80) || "Video", creator: S.people.get(S.me)?.name || null, from, to }, say));

@@ -5,6 +5,17 @@ const UNITS = [["sa", 3600], ["dk", 60], ["sn", 1]];
 export const words = (s) => { s = Math.round(s); return UNITS.map(([u, k]) => { const n = Math.floor(s / k); s -= n * k; return n ? `${n} ${u}` : ""; }).filter(Boolean).join(" ") || "0 sn"; };
 export const boxes = (k, label) => `<div class="tm" data-t="${k}"><b>${label}</b><div>${UNITS.map(([u]) => `<label><input type="text" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="0" aria-label="${label}, ${{ sa: "saat", dk: "dakika", sn: "saniye" }[u]}"><span>${u}</span></label>`).join("")}</div><button type="button" class="chip" data-now="${k}">Şu anki yer</button></div>`;
 
+/** Videonun verilen anındaki görüntü; kartın resmi olur. Alınamazsa null. */
+export async function picture(v, at) {
+  if (!v?.videoWidth) return null;
+  try {
+    v.pause(); const to = Math.min(at + 0.5, (v.duration || Infinity) - 0.1);
+    if (Math.abs(v.currentTime - to) > 0.05) await new Promise((ok, no) => { const t = setTimeout(no, 8000); v.addEventListener("seeked", () => { clearTimeout(t); ok(); }, { once: true }); v.currentTime = to; });
+    const k = 360 / Math.max(v.videoWidth, v.videoHeight), c = document.createElement("canvas"); c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+    c.getContext("2d").drawImage(v, 0, 0, c.width, c.height); return c.toDataURL("image/jpeg", 0.72);
+  } catch { return null; }
+}
+
 /** Kutuları okur ve yazar. k: "from" ya da "to" */
 export function ranger(box) {
   const fields = (k) => [...box.querySelectorAll(`[data-t="${k}"] input`)];

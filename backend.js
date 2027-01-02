@@ -15,6 +15,8 @@ async function patient(input, init = {}) {
   try { const r = await fetch(input, { ...init, signal: c.signal }), body = [204, 205, 304].includes(r.status) ? null : await r.arrayBuffer(); return new Response(body, { status: r.status, statusText: r.statusText, headers: r.headers }); }
   finally { clearTimeout(t); init.signal?.removeEventListener("abort", stop); }
 }
+/** airs tablosunun listelerde gereken sütunları; çizelge verisi yalnızca yayın açılınca okunur */
+export const LIGHT = "id,streamer_id,title,category,start,dur,live,open,gone,mature,hide,now,peak,peak_at,seen,total,views,last,chat_avg,chat_top,chat_at,mini,recent,beat,u_views,u_last,u_dur,u_chat,u_peak";
 export const TABLES = ["people", "settings", "streamers", "roles", "lists", "favs", "projects", "items", "activity", "videos", "renders", "rooms", "hidden", "ends", "sounds", "packs", "layers", "jobs"];
 
 export const backend = isLocal ? await localBackend() : await supabaseBackend();
@@ -45,6 +47,7 @@ async function localBackend() {
     saveClips: (rows) => db("clips", "upsert", { rows }), saveFetches: (rows) => db("fetches", "upsert", { rows }), saveStreamer: (row) => db("streamers", "ignore", { rows: [row] }),
   }), kick = fresh();
   const vod = makeVod((url) => post("kick", { url, text: true }), { saveStreamer: (row) => db("streamers", "ignore", { rows: [row] }), saveClips: (rows) => db("clips", "upsert", { rows }) });
+  const air = (await import("./akisyerel.js")).localAir((url) => post("kick", { url }), db, vod);
   const discord = makeDiscord((path) => post("discord", { path }), {
     conf: async () => (await db("discord_auth", "list"))[0], saveConf: async (patch) => db("discord_auth", "upsert", { rows: [{ token: null, guild_id: null, ...(await db("discord_auth", "list"))[0], ...patch, id: "1" }] }),
     rooms: () => db("rooms", "list"), addRoom: (row) => db("rooms", "upsert", { rows: [row] }), dropRoom: (id) => db("rooms", "delete", { id }),
@@ -74,6 +77,7 @@ async function localBackend() {
     kick: (action, args) => (action === "profile" || (action === "sync" && args.streamers.length <= 12) ? fresh() : kick)[action](args), // supabase/index.ts ile aynı
     discord: (action, args = {}) => discord[action](args),
     vod: (action, args) => vod[action](args),
+    air: (action, args = {}) => air[action](args),
     speechOn: async () => false, // deneme modunda servis yok
     speech: async () => { throw new Error("Deneme modunda altyazı yalnızca bilgisayarda çıkar."); },
     async live(onChange, onReset, presence) {
@@ -137,9 +141,9 @@ async function supabaseBackend() {
     job: async (what, { id, quality, dev, part, error }) => ok(await sb.rpc("job_" + what, { send: { p_id: id, p_quality: quality, p_dev: dev }, take: { p_dev: dev }, beat: { p_id: id, p_dev: dev, p_part: part, p_error: error || null }, end: { p_id: id, p_dev: dev } }[what])),
     helping(d) { if (d !== pc) { pc = d; channel?.track({ project, pc }); } }, // bu bilgisayar video hazırlamaya açık
     async dropProject(id) { ok(await sb.rpc("drop_project", { p_id: id })); },
-    async list(t, where = []) {
+    async list(t, where = [], cols = "*") {
       const part = (at) => steady(async () => { // Supabase tek seferde en çok 1000 satır verir
-        let q = sb.from(t).select("*");
+        let q = sb.from(t).select(cols);
         for (const [c, op, v] of where) q = q[op](c, v);
         return ok(await q.order("id").range(at, at + 999));
       });
@@ -155,6 +159,7 @@ async function supabaseBackend() {
     kick: (action, args) => call("kick", action, args, "Klip sunucusuna ulaşılamadı."),
     discord: (action, args) => call("discord", action, args, "Discord bağlantısına ulaşılamadı."),
     vod: (action, args) => call("yayin", action, args, "Yayın sunucusuna ulaşılamadı. İnternetini kontrol et."),
+    air: (action, args) => call("yayin", action, args, "Yayın sunucusuna ulaşılamadı. İnternetini kontrol et."),
     speechOn: async () => (await call("yazi", "state", {}, "Altyazı servisine ulaşılamadı.")).on,
     speech: (sound, signal) => ask("yazi", { body: sound, headers: { "Content-Type": "audio/wav" }, signal }, "Altyazı servisine ulaşılamadı. İnternetini kontrol edip yeniden dene."),
     async live(onChange, onReset, onPresence) {

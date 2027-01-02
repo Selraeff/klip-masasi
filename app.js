@@ -7,6 +7,8 @@ import { $, ago, clock, closeSheet, count, dayName, esc, face, icon, left, masco
 import { attach, detach } from "./player.js";
 import { addMedia } from "./media.js";
 import { linkSheet } from "./baglanti.js";
+import * as yayinlar from "./yayinlar.js";
+import * as izle from "./izle.js";
 import { edges } from "./yayin.js";
 import { dropOldVideos } from "./studio.js";
 
@@ -31,7 +33,7 @@ export function part(id, html) {
   if (el && drawn.get(id) !== html) { drawn.set(id, html); el.innerHTML = html; }
 }
 const route = () => { const [, page = "klipler", id] = location.hash.split("/"); return { page, id }; };
-let shell = "";
+let shell = "", was = null;
 function frame(key, html) {
   if (shell === key) return false;
   shell = key; drawn.clear();
@@ -40,16 +42,18 @@ function frame(key, html) {
   return true;
 }
 let stq = ""; // Yayıncılar sayfasındaki arama
-const TABS = [["klipler", "clip", "Klipler"], ["favoriler", "heart", "Favoriler"], ["projeler", "film", "Projeler"], ["yayincilar", "user", "Yayıncılar"], ["ekip", "team", "Ekip"]];
-const PARENT = { liste: "favoriler", kisi: "favoriler", proje: "projeler" };
+const TABS = [["klipler", "clip", "Klipler"], ["canli", "live", "Canlı"], ["favoriler", "heart", "Favoriler"], ["projeler", "film", "Projeler"], ["yayincilar", "user", "Yayıncılar"], ["ekip", "team", "Ekip"]];
+const PARENT = { yayin: "canli", liste: "favoriler", kisi: "favoriler", proje: "projeler" };
 
 const views = {
   klipler: { html: () => `
       <header class="hero"><div class="day"><button class="ico" data-a="shift" data-n="-1" aria-label="Önceki gün">${icon("left")}</button><button class="title" data-a="dates" id="daytitle"></button><button class="ico" data-a="shift" data-n="1" aria-label="Sonraki gün" id="nextday">${icon("right")}</button></div>
       <div class="chips" id="quick"></div></header>
-      <div class="in"><div class="whos" id="who"></div><div class="searchbar"><input type="search" id="q" placeholder="Klip, yayıncı veya oda ara" aria-label="Klip ara" value="${esc(V.q)}"><button class="ico" data-a="filters" aria-label="Filtreler">${icon("filter")}</button></div>
+      <div class="in"><div class="whos onair" id="onair" aria-label="Şu an yayında"></div><div class="whos" id="who"></div><div class="searchbar"><input type="search" id="q" placeholder="Klip, yayıncı veya oda ara" aria-label="Klip ara" value="${esc(V.q)}"><button class="ico" data-a="filters" aria-label="Filtreler">${icon("filter")}</button></div>
       <button class="btn wide" style="margin-top:10px" data-a="pasteLink">${icon("link")} Yayından bölüm ekle</button>
-      <div id="status" class="row small dim wrap" style="min-height:44px"></div><div id="grid"></div></div>`, draw: drawClips, enter: () => loadClips() },
+      <div id="status" class="row small dim wrap" style="min-height:44px"></div><div id="grid"></div></div>`, draw: drawClips, enter: () => { loadClips(); yayinlar.look(); } },
+  canli: yayinlar.view,
+  yayin: izle.view,
   favoriler: { html: () => `<header class="hero title"><div><h1>Favoriler</h1></div><button class="btn" data-a="editList">${icon("plus")} Liste aç</button>${mascot()}</header><div class="in" id="lists"></div>`, draw: drawLists },
   liste: { html: () => `<div id="list"></div>`, draw: (id) => drawFavs("l:" + id) },
   kisi: { html: () => `<div id="list"></div>`, draw: (id) => drawFavs("p:" + id) },
@@ -64,13 +68,13 @@ function paint() {
   let { page, id } = route();
   if (!views[page]) page = "klipler";
   const v = views[page], fresh = frame(page + (id || ""), "");
-  if (fresh) { document.body.dataset.page = page; $("main").innerHTML = v.html(id); }
+  if (fresh) { was?.leave?.(); was = v; document.body.dataset.page = page; $("main").innerHTML = v.html(id); }
   part("tabs", TABS.map(([k, ic, n]) => `<a href="#/${k}" ${k === page || PARENT[page] === k ? 'aria-current="page"' : ""}>${icon(ic)}<span>${n}</span></a>`).join(""));
   v.draw(id);
   if (fresh) v.enter?.(id);
   backend.lookAt(page === "proje" ? id : null);
   const p = ["klipler", "liste", "kisi"].includes(page) ? target() : null, items = p ? projectItems(p.id) : [];
-  part("dock", editor.jobBar(page === "proje" && id) || (p ? `<div class="dock"><a class="grow cut" href="#/proje/${p.id}"><b>${esc(p.name)}</b><br><span class="small num">${items.length} klip, ${time(items.length ? total(withEnds(p.id)) : 0)}</span></a><button class="ico" data-a="pickProject" aria-label="Projeyi değiştir">${icon("down")}</button><a class="btn sun" href="#/proje/${p.id}">Aç</a></div>` : ""));
+  part("dock", page === "yayin" ? izle.view.dock() : editor.jobBar(page === "proje" && id) || (p ? `<div class="dock"><a class="grow cut" href="#/proje/${p.id}"><b>${esc(p.name)}</b><br><span class="small num">${items.length} klip, ${time(items.length ? total(withEnds(p.id)) : 0)}</span></a><button class="ico" data-a="pickProject" aria-label="Projeyi değiştir">${icon("down")}</button><a class="btn sun" href="#/proje/${p.id}">Aç</a></div>` : ""));
   refreshSheet?.(); editor.watch();
 }
 setPaint(paint);
@@ -253,7 +257,7 @@ const weekStart = (d) => addDays(d, -((new Date(d + "T00:00:00Z").getUTCDay() + 
 const RANGES = () => { const t = today(), w = weekStart(t); return [["Bugün", t, t], ["Dün", addDays(t, -1), addDays(t, -1)], ["Bu hafta", w, t], ["Geçen hafta", addDays(w, -7), addDays(w, -1)], ["Son 30 gün", addDays(t, -29), t]]; };
 
 // Yuvarlaklar yeniden kurulmaz, yalnızca değişen yeri güncellenir; fotoğraflar titremez, sıra kaymaz.
-function strip(id, html) {
+export function strip(id, html) {
   const el = document.getElementById(id), box = document.createElement("template"); box.innerHTML = html;
   const had = new Map([...el.children].map((x) => [x.dataset.k, x])); let at = el.firstElementChild;
   for (const fresh of [...box.content.children]) {
@@ -282,6 +286,7 @@ function drawClips() {
   const base = baseClips(), n = counts(base), role = roleSet(), any = sts.length || S.rooms.size, faces = stripStreamers(n, role);
   if (role) for (const id of V.sts) if (!role.has(id)) V.sts.delete(id);
   const all = role ? roleList().filter((r) => V.roles.has(r.id)).map((r) => r.name).join(", ") : "Herkes";
+  strip("onair", yayinlar.stripHtml(true));
   strip("who", !any ? "" : who("all|" + all, "", !V.sts.size, role ? base.filter((c) => role.has(c.streamer_id)).length : base.length, icon("team"), all)
     + faces.map((s) => who(`s${s.id}|${s.name}|${s.avatar}`, `data-st="${s.id}"`, V.sts.has(s.id), n[s.id] || 0, `<b>${esc([...s.name][0].toLocaleUpperCase("tr"))}</b>${s.avatar ? `<img src="${esc(s.avatar)}" alt="" loading="lazy">` : ""}`, s.name)).join(""));
   const rows = filtered(), af = activeFilters(), posted = clipPosts(), late = noKick() ? [] : Object.keys(V.errors.kick || {}).map((id) => S.streamers.get(+id)?.name || id), errs = [
@@ -396,8 +401,8 @@ const linked = (t) => String(t).split(/(https?:\/\/[^\s<>"')\]]+)/).map((x, i) =
 const profiles = new Map(Object.entries(store.get("profs", {})).map(([k, v]) => [+k, v])); // bu cihazda hatırlanır: ikinci açılışta hemen görünür, beş dakikadan eskiyse arkada tazelenir
 async function profile(id) {
   const s = S.streamers.get(id); if (!s) return;
-  sheet(s.name, `<div class="stack prof"><div id="pt" class="stack"></div><div id="prp"></div><div id="pf" class="stack"></div></div>`, unlive);
-  const box = $("#pf"), old = profiles.get(id);
+  sheet(s.name, `<div class="stack prof"><div id="pt" class="stack"></div><div id="pair"></div><div id="prp"></div><div id="pf" class="stack"></div></div>`, unlive);
+  const box = $("#pf"), old = profiles.get(id); yayinlar.streamerBox($("#pair"), id);
   live(() => {
     const el = $("#prp"), x = S.streamers.get(id); if (!el || !x || el.querySelector("form")) return;
     const html = `<h3>RP karakteri</h3><div class="pick" style="background:var(--card);padding-left:20px"><span style="flex:1;min-width:0"><b class="cut" style="display:block">${x.rp ? esc(x.rp) : "Bilinmiyor"}</b><span class="small dim">${x.rp_lock ? (x.rp ? "Elle yazıldı, sistem değiştirmez" : "Elle boş bırakıldı, sistem doldurmaz") : x.rp ? "Yayın başlığından bulundu" : "Yayın başlığında bulunursa kendiliğinden yazılır"}</span></span><button class="ico" data-edit aria-label="Karakter adını düzelt">${icon("edit")}</button></div>`;
@@ -705,9 +710,9 @@ const actions = {
   dropStreamer: (d) => { const s = S.streamers.get(+d.id); patch("streamers", s.id, { active: false }); V.sts.delete(s.id); toast(`${s.name} takipten çıkarıldı`, "Geri al", () => patch("streamers", s.id, { active: true })); },
   invite: inviteSheet, ytSetup, panelOpen, install: async () => { await installer.prompt(); installer = null; render(); },
   pasteLink: () => linkSheet({ done: async (c, open) => { loadClips(); if (!open) return; W = { ids: [c.id], i: 0 }; watch(); toast("Klip olarak eklendi"); } }),
-  askDrop: (d) => editor.askDrop(d.id),
+  askDrop: (d) => editor.askDrop(d.id), airClip: (d) => { W = { ids: [d.id], i: 0 }; watch(); },
   signOut: () => confirmSheet("Çıkılsın mı?", "Kullanıcı adın ve şifrenle yeniden girebilirsin. Projeler ve favoriler silinmez.", "Çık", async () => { await backend.signOut(); location.hash = ""; location.reload(); }),
-  ...editor.actions,
+  ...editor.actions, ...yayinlar.actions, ...izle.actions,
 };
 document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-a]");
